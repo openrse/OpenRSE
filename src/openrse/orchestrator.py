@@ -168,6 +168,7 @@ class ResearchOrchestrator:
                         stop_reason = policy.should_stop(number)
                         if stop_reason is not None:
                             reason = stop_reason
+                            store.set("policy_stop", {"reason": stop_reason, "round": number})
                             break
                         continue
                     ledger.check()
@@ -200,6 +201,7 @@ class ResearchOrchestrator:
                     stop_reason = policy.should_stop(number)
                     if stop_reason is not None:
                         reason = stop_reason
+                        store.set("policy_stop", {"reason": stop_reason, "round": number})
                         break
                 else:
                     reason = "baseline_only" if baseline_only else "max_rounds"
@@ -449,7 +451,12 @@ class ResearchOrchestrator:
                     and result.get("protocol_id") == self.config.scenario.protocol_id
                     and not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value))
 
-        counts = {"planned": 0 if reason == "baseline_only" else self.config.budget.max_rounds, "recorded": len(candidates),
+        planned = 0 if reason == "baseline_only" else self.config.budget.max_rounds
+        policy_stop = state.get("policy_stop", {})
+        if policy_stop.get("reason") == reason:
+            planned = policy_stop["round"]
+        summary["round_limit"] = self.config.budget.max_rounds
+        counts = {"planned": planned, "recorded": len(candidates),
                   "succeeded": sum(result.get("status") == "success" for result in candidates),
                   "failed": sum(result.get("status") == "failed" for result in candidates),
                   "evaluated": sum(evaluated(result) for result in candidates)}
@@ -475,7 +482,7 @@ class ResearchOrchestrator:
             {"experiment_id": value["identity"]["plan"]["experiment_id"], "training_complete": True,
              "log": value["log"], "formal_evaluated": any(
                  evaluated(result) and result["experiment_id"] == value["identity"]["plan"]["experiment_id"]
-                 and result["code_version"] == value["identity"]["candidate"] for result in candidates)}
+                 and result["code_version"] == value["identity"]["candidate"] for result in formal)}
             for key, value in state.items() if key.startswith("training_commit:")
             and value["identity"]["plan"]["kind"] == "formal"]
         if store.get("holdout"):

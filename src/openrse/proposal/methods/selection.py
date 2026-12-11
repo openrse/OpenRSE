@@ -120,7 +120,7 @@ class ProbeScreeningSelector(ActionMethod):
             from openrse.tasks.base import InvalidProposalAction
             from pydantic import ValidationError
             try:
-                details = BuildPlanStep(self.services, build_registry()).run(
+                details = BuildPlanStep(self.services, self.services.registry or build_registry()).run(
                     PlanInput(probe_ctx, proposal, probe_scope, request.knowledge, kind="probe"), scope_id=f"{experiment_id}:plan")
             except (InvalidProposalAction, ValidationError) as exc:
                 # An invalid candidate plan must not suppress another candidate's measurement.

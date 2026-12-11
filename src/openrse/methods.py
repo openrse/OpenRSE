@@ -1,7 +1,7 @@
 """Independent method instances, explicit composition, and typed step execution."""
 
 from __future__ import annotations
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from importlib.resources import files as package_files
 from pathlib import Path
 from pydantic import BaseModel, ConfigDict, TypeAdapter
@@ -44,6 +44,8 @@ class MethodServices:
     jobs: JobRunner | None = None
     adapter: TaskAdapter | None = None
     run_experiment: Callable[[ExperimentPlan, ResearchContext], ExperimentResult] | None = None
+
+    registry: MethodRegistry | None = None
 
     def method_config(self, key: str, model: type[T] | None = None) -> T | dict[str, Any]:
         raw = self.config.method_configs.get(key, {})
@@ -209,7 +211,7 @@ class MethodRegistry:
 
     def bind_policy(self, policy_id: str, services: MethodServices) -> SearchPolicy:
         spec = self.resolve_policy(policy_id)
-        return spec.factory(services)
+        return spec.factory(replace(services, registry=self))
 
     def set_combiner(self, name: str, combine: Callable, *, version: str = "1") -> MethodRegistry:
         """combine(request, typed_outputs) -> the same step output type."""
@@ -296,6 +298,7 @@ class MethodRegistry:
 
     def bind(self, spec: MethodSpec, services: MethodServices, normalize: Callable) -> StepMethod:
         """Each child is independently constructed and its output type checked."""
+        services = replace(services, registry=self)
         if spec.kind == "atomic":
             name = self.harnesses.resolve(spec.step, spec.method_id, services.config.harnesses,
                 default="mini_swe" if services.config.model.backend == "litellm" else "direct_llm")

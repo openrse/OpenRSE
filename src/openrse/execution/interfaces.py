@@ -184,11 +184,29 @@ class Observation(BaseModel):
         return self
 
 
+def _validate_shared_files(files):
+    for name, source in files.items():
+        path = Path(name)
+        if path.name != name or path.suffix != ".py" or not source.strip():
+            raise ValueError(
+                f"shared_files[{name!r}] must use a simple .py filename and nonempty Python source "
+                "(not a file path); load it relative to the supplied shared_directory"
+            )
+    return files
+
+
 class CheckProgram(Contract):
     python_source: str = Field(min_length=1)
     rationale: str = Field(min_length=1)
     contrastive: bool = True
-    shared_files: dict[str, str] = Field(default_factory=dict)
+    shared_files: dict[str, str] = Field(
+        default_factory=dict, description="Simple .py filename to Python source content, not a path."
+    )
+
+    @field_validator("shared_files")
+    @classmethod
+    def valid_shared_files(cls, files):
+        return _validate_shared_files(files)
 
 
 class NamedCheckProgram(CheckProgram):
@@ -197,12 +215,28 @@ class NamedCheckProgram(CheckProgram):
 
 class CheckSuite(Contract):
     programs: list[NamedCheckProgram]
-    shared_files: dict[str, str] = Field(default_factory=dict)
+    shared_files: dict[str, str] = Field(
+        default_factory=dict, description="Simple .py filename to Python source; same-name definitions must agree."
+    )
+
+    @field_validator("shared_files")
+    @classmethod
+    def valid_shared_files(cls, files):
+        return _validate_shared_files(files)
 
     @model_validator(mode="after")
     def distinct(self):
         if len({p.name for p in self.programs}) != len(self.programs):
             raise ValueError("Duplicate observation IDs in check suite")
+        shared = dict(self.shared_files)
+        for program in self.programs:
+            for name, source in program.shared_files.items():
+                if name in shared and shared[name] != source:
+                    raise ValueError(
+                        f"Conflicting shared_files[{name!r}] in program {program.name!r}; "
+                        "define it once at suite level or repeat exactly the same Python source"
+                    )
+                shared[name] = source
         return self
 
 
