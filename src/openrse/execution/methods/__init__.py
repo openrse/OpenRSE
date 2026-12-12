@@ -38,6 +38,27 @@ from openrse.execution.methods.segments import (
 
 
 def register_methods(registry: MethodRegistry) -> MethodRegistry:
+    from .sers import InnerScreen, ScreenAnalysis, ScreenOptions, validate_screen
+    from .self_evolverec import UserSimulation, CheckpointDiagnosis
+    from .self_evolverec_design import DiagnosticEvaluation, validate_design
+    from openrse.evolution.methods.self_evolverec import PairOptions, validate_input
+    registry.register("evaluate", "sers_inner_screen", InnerScreen, capability="program",
+                      config_type=ScreenOptions, validator=validate_screen,
+                      description="Screen on held-out training events. Use the fixed protocol for formal trials.")
+    registry.register("analyze_result", "sers_screen_analysis", ScreenAnalysis,
+                      capability="reason", budget_group="feedback",
+                      description="Separate probe evidence from formal effect and hypothesis analysis.")
+    registry.register("evaluate", "self_evolverec_diagnostic_evaluation", DiagnosticEvaluation, version="3",
+                      capability="reason", config_key="self_evolverec", config_type=PairOptions,
+                      validator=validate_design,
+                      description="Freeze updated diagnostics before invoking the fixed protocol evaluator.")
+    registry.register("analyze_result", "self_evolverec_sim", UserSimulation, version="2",
+                      capability="reason", budget_group="feedback", validator=validate_input,
+                      description="Collect individual reactions to training-history recommendations.")
+    registry.register("analyze_result", "self_evolverec_diag", CheckpointDiagnosis, version="2",
+                      capability="reason", budget_group="feedback", validator=validate_input,
+                      description="Apply paired diagnostic measurements and interpret them with SIM.")
+
     for name, factory, method_capability, description in (
         ("analyze_repository", AnalyzeRepositoryMethod, "code", "Analyze repository with a bounded coding subagent."),
         ("implement_and_check", ImplementAndCheckMethod, "code", "Implement the plan and repair failed checks."),

@@ -1,0 +1,499 @@
+{
+  "base_commit": "84a758a8523c07a41d3746e5604725181ff7784d",
+  "guide_blob_sha": "b784da03a6862fa0abf3c7668ecc3053e173c3c5",
+  "verified_source_and_config_sha256": {
+    "src/openrse/evolution/methods/sers.py": "eea127355a06cc6636a869c3783b4ebbd27a48415a217a1bb36fdae7f9fd4d60",
+    "src/openrse/proposal/methods/sers.py": "93413c2ffd9a2836ca7d55b5cc99c56929eaa9cc102d1c9040272ef953b7bcde",
+    "src/openrse/execution/methods/sequence_checkpoint.py": "97695fcd9c627bf5b83cdb9f4331e84154464a39c7de4c4e71492d4419ec04d9",
+    "src/openrse/execution/methods/sequence_observer.py": "2b1eb10da21d97b8a9e669a539d93614febb93479d3f20c0242226f22211b277",
+    "src/openrse/execution/methods/sers.py": "aff752a1377d6f1efb32b89b6c2e624f1350ec8f1fdfd95748debb016a4169f8",
+    "src/openrse/execution/methods/self_evolverec_metrics.py": "eaa1a18dd2c6926074fc8b99dc0f0e91acad7ece681e2b86c9ec5b8fcd4bec31",
+    "src/openrse/proposal/methods/self_evolverec_literature.py": "a383129282be6095db4bff0544f40c665702f0c4d763ebaac8399247cdc9bb0c",
+    "src/openrse/evolution/methods/self_evolverec.py": "e46249c1badfe9c6596e00021fa7d92ad0da3d41660b8b595ce7fc55ae568bf4",
+    "src/openrse/proposal/methods/self_evolverec.py": "916c98d4164e9465553aed71d8214455a64ecbb4a86c6ab7e19267dad2b76e41",
+    "src/openrse/execution/methods/self_evolverec_design.py": "d2de19d1b35bf6b65603e3fa808a8e9b929748d303826724a1d04f6847e6fd4e",
+    "src/openrse/execution/methods/self_evolverec.py": "c385b39675aaf1262b37d577c56844df94b184c8f19552875bf9925d70e55b48",
+    "src/openrse/proposal/methods/__init__.py": "40bbb3a6c959c0feb4f400ce54622a98c1f7c2895033b5d033ee955323541e34",
+    "src/openrse/execution/methods/__init__.py": "f5bc15d14e8e5e129b5f563451a728156ccf04f436a521acf7d327e280dc49e6",
+    "src/openrse/evolution/methods/__init__.py": "c30a02386c02ff1100bc02204a973dc11ee7769f58826ec9a78d746b18959d52",
+    "configs/tasks/hstu_sers.yaml": "4433c8a792fb1d3d725aeef0f23a4db2d1b424db05149a34177f5f7e477325a7",
+    "configs/tasks/hstu_self_evolverec.yaml": "74e27827a665f1f64d45c13b6d3dd51157eff7eef2b55ac37906c147c8ff39b9",
+    "tests/test_paper_methods.py": "488944fd7635c416e6e3ebaf16f54d556bf822ae7b6b35563a5d0cabc93d11d4",
+    "tests/test_self_evolverec_parent_sampling.py": "572c3ba35b469d9345e6f3d7d778612cc14c3aed6310a98ba375b1a4e098fb8c"
+  },
+  "offline": {
+    "pytest": "46 passed in 7.45s",
+    "verify_py_present": false,
+    "plan_doctor": "passed_public_and_run_configs",
+    "wheel": "prior_clean_install_logs_verified"
+  },
+  "series": "HSTU–Beauty",
+  "seed": 2024,
+  "model": "DeepSeek V4.1 Flash (1017)",
+  "formal_objective": "ndcg_at_10, max",
+  "step_count_order": [
+    "Base",
+    "R1",
+    "R2"
+  ],
+  "cases": {
+    "sers": {
+      "id": "hstu-sers-direct-gpu6-20261205-02",
+      "status": "completed",
+      "exit_code": 0,
+      "model_max_tokens": 16384,
+      "build_plan": "training_plan/direct_llm",
+      "budget": {
+        "completion_reserve_ratio": 0.2,
+        "formal_reserve_calls": 200,
+        "max_calls": 1000,
+        "max_calls_per_round": 1000,
+        "max_cost": 10,
+        "max_rounds": 2,
+        "min_agent_calls": 8,
+        "observation_max_calls": 24,
+        "probe_max_calls": 240,
+        "wall_time_seconds": 21600
+      },
+      "usage": {
+        "calls": 466,
+        "tokens": 18464597,
+        "unknown_cost_calls": 442
+      },
+      "successful_main_steps_final": [
+        5,
+        13,
+        13
+      ],
+      "step_attempts": {
+        "success": 67,
+        "failed": 2
+      },
+      "champion": "exp-001",
+      "records": {
+        "baseline": {
+          "epochs": 42,
+          "steps": 7343,
+          "score": 0.06650264234699418,
+          "source": "791a9b827a7313369acf76310fdb0deb7047dad10a1735eef5b6825d00c8b5ad"
+        },
+        "probe-001-0": {
+          "epochs": 1,
+          "steps": 13,
+          "score": 0.00247798175389576,
+          "source": "ca89304297e7e6beee753ddacf631c275eda156fca1b376f72320c175390d915"
+        },
+        "probe-001-1": {
+          "epochs": 1,
+          "steps": 13,
+          "score": 0.008695791382998851,
+          "source": "8d72b20370cd27e2e126a87e16a5ea0783874951d2a703b7939b3a1ec338e7b3"
+        },
+        "probe-001-2": {
+          "epochs": 1,
+          "steps": 12,
+          "score": 0.005082148420562427,
+          "source": "867b09c58e9782e75a5f03292bc60aedb82aab5ecaae7593edaffdfee675590a"
+        },
+        "exp-001": {
+          "epochs": 37,
+          "steps": 6469,
+          "score": 0.06826209268825956,
+          "source": "8d72b20370cd27e2e126a87e16a5ea0783874951d2a703b7939b3a1ec338e7b3"
+        },
+        "probe-002-0": {
+          "epochs": 1,
+          "steps": 13,
+          "score": 0.002858228725536618,
+          "source": "48b6cdc5f9cd3895c8ae5e140b4158891871308acaa7609613ffefcf1e6939c9"
+        },
+        "probe-002-1": {
+          "epochs": 1,
+          "steps": 13,
+          "score": 0.007881963128148435,
+          "source": "879d2f9bd8e7e7eda5e2d772ad3bbcf0a5af4b1c728ec239c4c34a53e99f1207"
+        },
+        "probe-002-2": {
+          "epochs": 1,
+          "steps": 11,
+          "score": 0.006156049107419153,
+          "source": "e6f10b129f144fb5e5f6c2448f913f7eee7b2f9fb940ba15b500e4412ed16bc2"
+        },
+        "exp-002": {
+          "epochs": 23,
+          "steps": 4020,
+          "score": 0.06530169527244852,
+          "source": "879d2f9bd8e7e7eda5e2d772ad3bbcf0a5af4b1c728ec239c4c34a53e99f1207"
+        }
+      },
+      "rounds": [
+        {
+          "round": "001",
+          "decision": {
+            "pool": [
+              "001-architecture-1",
+              "001-optimizer-1",
+              "001-reward-1"
+            ],
+            "selected": "001-architecture-1",
+            "action": "promote",
+            "origin_round": "001",
+            "reuse_formal": null
+          },
+          "settlement": {
+            "active": "001-architecture-1",
+            "evidence": "exp-001",
+            "new_formal_measurement": true,
+            "retired": []
+          },
+          "probes": {
+            "001-architecture-1": {
+              "id": "probe-001-1",
+              "proxy": {
+                "direction": "min",
+                "metric": "inner_validation_nll",
+                "population": "training_inner_holdout",
+                "value": 10.565864287633024
+              },
+              "source": "8d72b20370cd27e2e126a87e16a5ea0783874951d2a703b7939b3a1ec338e7b3",
+              "parent": "baseline"
+            },
+            "001-optimizer-1": {
+              "id": "probe-001-0",
+              "proxy": {
+                "direction": "min",
+                "metric": "inner_validation_nll",
+                "population": "training_inner_holdout",
+                "value": 10.569066711595488
+              },
+              "source": "ca89304297e7e6beee753ddacf631c275eda156fca1b376f72320c175390d915",
+              "parent": "baseline"
+            },
+            "001-reward-1": {
+              "id": "probe-001-2",
+              "proxy": {
+                "direction": "max",
+                "metric": "ndcg_at_10",
+                "population": "training_inner_holdout",
+                "value": 0.005082148420562427
+              },
+              "source": "867b09c58e9782e75a5f03292bc60aedb82aab5ecaae7593edaffdfee675590a",
+              "parent": "baseline"
+            }
+          }
+        },
+        {
+          "round": "002",
+          "decision": {
+            "pool": [
+              "001-architecture-1",
+              "001-optimizer-1",
+              "001-reward-1",
+              "002-architecture-1",
+              "002-optimizer-1",
+              "002-reward-1"
+            ],
+            "selected": "002-architecture-1",
+            "action": "promote",
+            "origin_round": "002",
+            "reuse_formal": null
+          },
+          "settlement": {
+            "active": "002-architecture-1",
+            "evidence": "exp-002",
+            "new_formal_measurement": true,
+            "retired": [
+              "001-architecture-1"
+            ]
+          },
+          "probes": {
+            "002-architecture-1": {
+              "id": "probe-002-1",
+              "proxy": {
+                "direction": "min",
+                "metric": "inner_validation_nll",
+                "population": "training_inner_holdout",
+                "value": 10.560310542952003
+              },
+              "source": "879d2f9bd8e7e7eda5e2d772ad3bbcf0a5af4b1c728ec239c4c34a53e99f1207",
+              "parent": "exp-001"
+            },
+            "002-optimizer-1": {
+              "id": "probe-002-0",
+              "proxy": {
+                "direction": "min",
+                "metric": "inner_validation_nll",
+                "population": "training_inner_holdout",
+                "value": 10.505564972836087
+              },
+              "source": "48b6cdc5f9cd3895c8ae5e140b4158891871308acaa7609613ffefcf1e6939c9",
+              "parent": "exp-001"
+            },
+            "002-reward-1": {
+              "id": "probe-002-2",
+              "proxy": {
+                "direction": "max",
+                "metric": "ndcg_at_10",
+                "population": "training_inner_holdout",
+                "value": 0.006156049107419153
+              },
+              "source": "e6f10b129f144fb5e5f6c2448f913f7eee7b2f9fb940ba15b500e4412ed16bc2",
+              "parent": "exp-001"
+            }
+          }
+        }
+      ],
+      "unresolved": {
+        "probe-001-0": [
+          {
+            "name": "intent_objective_model_invariance",
+            "kind": "intent",
+            "status": "error",
+            "reason": "checker limit reached"
+          },
+          {
+            "name": "intent_warmup_cosine_schedule",
+            "kind": "intent",
+            "status": "error",
+            "reason": "checker limit reached"
+          },
+          {
+            "name": "mechanism_checkpoint_compatibility",
+            "kind": "mechanism",
+            "status": "error",
+            "reason": "checker limit reached"
+          },
+          {
+            "name": "mechanism_schedule_actual_use",
+            "kind": "mechanism",
+            "status": "error",
+            "reason": "checker limit reached"
+          }
+        ],
+        "probe-001-2": [
+          {
+            "name": "bucket_weight_construction",
+            "kind": "intent",
+            "status": "error",
+            "reason": "insufficient calls after reserve"
+          },
+          {
+            "name": "control_none_matches_parent_loss",
+            "kind": "intent",
+            "status": "error",
+            "reason": "insufficient calls after reserve"
+          }
+        ],
+        "probe-002-0": [
+          {
+            "name": "intent_optimizer_groups_and_schedule_contract",
+            "kind": "intent",
+            "status": "error",
+            "reason": "insufficient calls after reserve"
+          },
+          {
+            "name": "mechanism_optimizer_schedule_participation",
+            "kind": "mechanism",
+            "status": "error",
+            "reason": "insufficient calls after reserve"
+          }
+        ],
+        "probe-002-2": [
+          {
+            "name": "mechanism_weighted_loss_participation",
+            "kind": "mechanism",
+            "status": "error",
+            "reason": "insufficient calls after reserve"
+          }
+        ]
+      },
+      "failed_attempts": [
+        {
+          "time_beijing": "12:49:20",
+          "round": "001",
+          "step": "select_proposal",
+          "error_type": "OSError"
+        },
+        {
+          "time_beijing": "13:36:44",
+          "round": "002",
+          "step": "retrieve_knowledge",
+          "error_type": "DelegatedTaskError"
+        }
+      ],
+      "cpu_replay": "verified, original decisions held fixed"
+    },
+    "self_evolverec": {
+      "id": "hstu-self-evolverec-pairs-gpu5-20261205-02",
+      "status": "completed",
+      "exit_code": 0,
+      "model_max_tokens": 8192,
+      "build_plan": "model_plan/mini_swe",
+      "budget": {
+        "completion_reserve_ratio": 0.2,
+        "formal_reserve_calls": 200,
+        "max_calls": 2000,
+        "max_calls_per_round": 1000,
+        "max_cost": 10,
+        "max_rounds": 2,
+        "min_agent_calls": 8,
+        "observation_max_calls": 24,
+        "probe_max_calls": 240,
+        "wall_time_seconds": 172800
+      },
+      "usage": {
+        "calls": 254,
+        "tokens": 8407046,
+        "unknown_cost_calls": 98
+      },
+      "successful_main_steps_final": [
+        5,
+        13,
+        13
+      ],
+      "step_attempts": {
+        "success": 31
+      },
+      "champion": "exp-002",
+      "records": {
+        "baseline": {
+          "epochs": 42,
+          "steps": 7343,
+          "score": 0.06650264234699418,
+          "source": "791a9b827a7313369acf76310fdb0deb7047dad10a1735eef5b6825d00c8b5ad"
+        },
+        "exp-001": {
+          "epochs": 38,
+          "steps": 6643,
+          "score": 0.06588657997836539,
+          "source": "ed3d9736b264ebbb0604f3e9942f9dc3fc37125a1dd43ed80374d4b0e1ec4fb8"
+        },
+        "exp-002": {
+          "epochs": 43,
+          "steps": 7518,
+          "score": 0.06655105238389174,
+          "source": "a791eea4e9df5bdfc1718019741902b41a18fc0e67eaf0ec7126e28f6e556564"
+        }
+      },
+      "rounds": [
+        {
+          "id": "exp-001",
+          "parent": "baseline",
+          "strategy": "paper",
+          "diagnostic": "target_margin",
+          "group": "length_band=short",
+          "measurement": {
+            "n": 49,
+            "value": 5.563408390599854
+          },
+          "alignment": "aligned",
+          "added": [
+            "hard_target_margin",
+            "score_dispersion",
+            "proxy_coherence_gap"
+          ],
+          "metric_count": 6,
+          "cited_edits": [
+            {
+              "file": "train.py",
+              "candidate_line": 126,
+              "candidate_lines": 4,
+              "diff_digest": "f9bc740d8cf7e93a763933193fd3a514920ee2cfcb361d5b48e3a5616b724dde"
+            },
+            {
+              "file": "train.py",
+              "candidate_line": 132,
+              "candidate_lines": 2,
+              "diff_digest": "3bdd37129bdb66eb484ed84f09271ef5473ab59c307f1441de592748dcace5a6"
+            }
+          ],
+          "mechanism_checks": [
+            {
+              "name": "mechanism_checkpoint_contract_invariant",
+              "passed": true
+            },
+            {
+              "name": "mechanism_reweighted_objective_participates",
+              "passed": true
+            }
+          ]
+        },
+        {
+          "id": "exp-002",
+          "parent": "exp-001",
+          "strategy": "paper",
+          "diagnostic": "proxy_coherence_gap",
+          "group": "all",
+          "measurement": {
+            "n": 96,
+            "value": 0.03366207857816364,
+            "parent": 0.03354960842213248,
+            "delta": 0.00011247015603115668
+          },
+          "alignment": "aligned",
+          "added": [
+            "popularity_gap_abs",
+            "popularity_gap_by_length",
+            "proxy_gap_length_ratio"
+          ],
+          "metric_count": 9,
+          "cited_edits": [
+            {
+              "file": "train.py",
+              "candidate_line": 5,
+              "candidate_lines": 1,
+              "diff_digest": "34c435d3475e58c270efd3e2f5ee3639afc30b6e8d39abe5d1c38b52b0366310"
+            },
+            {
+              "file": "train.py",
+              "candidate_line": 58,
+              "candidate_lines": 11,
+              "diff_digest": "cecf7c9d974d2fa07581e3d56de73807f314f369bc5baffe6b83d8d57f05f291"
+            },
+            {
+              "file": "train.py",
+              "candidate_line": 83,
+              "candidate_lines": 1,
+              "diff_digest": "4d74f9e6cc5b8d5dfa07bd4c366ae971a520c97090835f4380575d676d9146f8"
+            },
+            {
+              "file": "train.py",
+              "candidate_line": 110,
+              "candidate_lines": 9,
+              "diff_digest": "7b14b716bc64d32597f00cf94ab692030d4ff9014fc1cfdc6efaac4597ea3197"
+            },
+            {
+              "file": "train.py",
+              "candidate_line": 154,
+              "candidate_lines": 4,
+              "diff_digest": "c55303ca6c0db9fac4e862a4be229f998cc57dc4c7045de1ab27989a7afab7be"
+            },
+            {
+              "file": "train.py",
+              "candidate_line": 184,
+              "candidate_lines": 3,
+              "diff_digest": "ccf0a5d8f783c9c7d7b560705e86b9de029c0ae6ec7d2ea1942532ad17250eef"
+            }
+          ],
+          "mechanism_checks": [
+            {
+              "name": "mechanism_checkpoint_dimensions_roundtrip",
+              "passed": true
+            },
+            {
+              "name": "mechanism_prior_correction_active_in_training",
+              "passed": true
+            }
+          ]
+        }
+      ],
+      "round_1_published_and_round_2_consumed_tool_sha256": "a83686fdf8aae81e1d79f54466a55779c33b93b997b316932549c3ac3c64a46d",
+      "round_2_sampling": "elite",
+      "round_2_query": "Given a measured proxy_coherence_gap of ~0.034 (mean |list_similarity - history_similarity|, unchanged at +0.0001 delta under the inverse-length loss weight), does history-alignment similarity predict held-out top-k/NDCG@10 lift better than within-list co-occurrence similarity once users are stratified by history length and audience size?",
+      "round_2_training": {
+        "popularity_beta": 0.1,
+        "log_prior_abs_max": 3.709233
+      }
+    }
+  }
+}

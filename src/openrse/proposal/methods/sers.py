@@ -1,0 +1,553 @@
+"""Specialist proposals and full-pool selection with same-round source revalidation."""
+import difflib
+import json
+import math
+from dataclasses import replace
+import sqlite3
+import time
+from pathlib import Path
+from typing import Literal
+
+import numpy as np
+from pydantic import Field, create_model
+
+from openrse.contracts import Contract, PlanDetails, ProposalBatch, Selection
+from openrse.evolution.methods.sers import carry_over, eligible_candidates, journal, publish_journal, verified_origin
+from openrse.execution.methods.sers import training_view
+from openrse.methods import MethodServices, build_registry
+from openrse.runtime.workspace import file_digest
+from openrse.proposal.interfaces import GenerateInput, PlanInput, SelectInput, proposal_response
+from openrse.proposal.methods.selection import ProbeScreeningSelector, ProbeSelectionError
+from openrse.runtime.llm import InvalidPlanOutput
+from openrse.workflow import write_json
+
+
+ROLES = {
+    "optimizer": "Change the optimizer or update rule. Keep the supervised objective fixed.",
+    "architecture": "Change the model architecture. Keep the supervised objective fixed.",
+    "reward": "Use the observed training-event analysis to change target construction or weighting. Preserve the original inference task.",
+}
+RANKING_KEY = "sers_journal_ranking"
+RANKING_STEP = "select_proposal." + RANKING_KEY
+
+
+class SpecialistPlan:
+    """Delegate a tagged proposal to a stock planner using the bound reasoner."""
+
+    def __init__(self, services: MethodServices):
+        self.services = services
+
+    def __call__(self, request: PlanInput) -> PlanDetails:
+        from .planning import ModelPlanBuilder, TrainingPlanBuilder
+
+        # Use the specialist's tag, including for nominations from earlier rounds.
+        marker, sep, _ = request.proposal.change_object.partition("]")
+        role = marker[1:]
+        if not sep or not marker.startswith("[") or role not in ROLES:
+            raise ValueError("Expected a specialist tag on the proposal")
+        pid = request.proposal.proposal_id
+        parts = pid.split("-")
+        if len(parts) == 3 and parts[0].isdigit() and parts[1] != role:
+            raise ValueError("Specialist tag conflicts with proposal ID")
+        name, builder = (("model_plan", ModelPlanBuilder) if role == "architecture"
+                         else ("training_plan", TrainingPlanBuilder))
+        # Stock planners read method_requirements from the config. Isolate this one
+        # call, preserving the existing harness, ledger, store and frozen probe.
+        cfg = self.services.config
+        methods = cfg.methods.model_copy(update={"build_plan": name})
+        scoped = replace(self.services, config=cfg.model_copy(update={"methods": methods}))
+        details = builder(scoped)(request)
+        self.services.store.put_once(
+            f"sers:planner:{request.ctx.round_id}:{request.kind}:{pid}",
+            {"role": role, "planner": name, "proposal_id": pid, "kind": request.kind},
+        )
+        return details
+
+
+class ProxyMetric(Contract):
+    metric: str = Field(min_length=1, pattern=r"^\S+$")
+    direction: Literal["max", "min"]
+
+
+def default_loss():
+    return ProxyMetric(metric="inner_validation_nll", direction="min")
+
+
+class RankingOptions(Contract):
+    """Each specialist may use a different proxy. Null follows the task objective."""
+    optimizer: ProxyMetric | None = Field(default_factory=default_loss)
+    architecture: ProxyMetric | None = Field(default_factory=default_loss)
+    reward: ProxyMetric | None = None
+
+    def resolve(self, scenario):
+        objective = ProxyMetric(metric=scenario.metric, direction=scenario.direction)
+        proxies = {role: getattr(self, role) or objective for role in ROLES}
+        directions = {objective.metric: objective.direction}
+        for proxy in proxies.values():
+            if directions.setdefault(proxy.metric, proxy.direction) != proxy.direction:
+                raise ValueError("Conflicting directions for metric " + proxy.metric)
+        return objective, proxies
+
+
+def ranking_settings(services, scenario):
+    key = RANKING_STEP if RANKING_STEP in services.config.method_configs else RANKING_KEY
+    return services.method_config(key, RankingOptions).resolve(scenario)
+
+
+def validate_generation(config, leaves):
+    if config.scenario.source_mode != "source" or config.proposal_count < len(ROLES):
+        raise ValueError("Allocate at least one source proposal per specialist")
+
+
+def validate_ranking(config, leaves):
+    if config.probe_selection != "implementation" or config.scenario.source_mode != "source":
+        raise ValueError("Journal ranking needs measured source implementations")
+    if config.search_policy != "sers_journal_pool":
+        raise ValueError("Journal ranking requires a pool directive and retention settlement")
+    if {RANKING_KEY, RANKING_STEP} <= config.method_configs.keys():
+        raise ValueError("Specify ranking options under one key only")
+    raw = config.method_configs.get(RANKING_STEP, config.method_configs.get(RANKING_KEY, {}))
+    RankingOptions.model_validate(raw).resolve(config.scenario)
+    evaluator = build_registry().resolve("evaluate", config.methods.evaluate).factory
+    if getattr(evaluator, "probe_evaluation_view", None) != "training_inner_holdout":
+        raise ValueError("Journal ranking requires a training-only probe evaluator")
+
+
+def check_probe_view(artifacts, protocol, version):
+    """Accept an evaluator's training-only scores only with a frozen receipt."""
+    path = artifacts.get("files", {}).get("protocol")
+    if not path or file_digest(Path(path)) != artifacts.get("hashes", {}).get("protocol"):
+        raise ValueError("Missing or changed probe protocol receipt")
+    receipt = json.loads(Path(path).read_text())
+    if (receipt.get("evaluation_view") != "training_inner_holdout" or receipt.get("kind") != "probe"
+            or receipt.get("protocol") != protocol or receipt.get("inference_source_sha256") != version):
+        raise ValueError("Probe measurement does not match the training-only contract")
+
+
+class RewardQuery(Contract):
+    question: str = Field(min_length=1)
+    sql: str = Field(min_length=6, max_length=2400, description="A single aggregate SELECT over events.")
+
+
+def query_training_events(data, query):
+    """Expose bounded SQL aggregates; use the framework-projected training histories."""
+    path = Path(data) / "train_sequences"
+    offsets = np.load(path / "offsets.npy")
+    items = np.load(path / "items.npy")
+    times = np.load(path / "timestamps.npy")
+    freq = np.bincount(items)
+    rows = []
+    for start, stop in zip(offsets[:-1], offsets[1:]):
+        events = items[start:stop]
+        ts = times[start:stop]
+        for i, it in enumerate(events):
+            rows.append(
+                (len(events), int(freq[it]), i + 1, int(ts[i + 1] - ts[i]) if i + 1 < len(events) else None)
+            )
+    sql = query.sql.strip().removesuffix(";")
+    if not sql or sql.split(maxsplit=1)[0].lower() != "select":
+        raise ValueError("Use one aggregate SELECT over the events table")
+    db = sqlite3.connect(":memory:")
+    try:
+        db.execute(
+            "CREATE TABLE events(history_length INTEGER,item_frequency INTEGER,position INTEGER,next_gap INTEGER)"
+        )
+        db.executemany("INSERT INTO events VALUES (?,?,?,?)", rows)
+        aggregates = {"avg", "count", "sum", "min", "max", "total"}
+        functions = aggregates | {"abs", "round", "nullif", "coalesce", "iif"}
+        seen = set()
+
+        def authorize(action, first, second, database, trigger):
+            if action == sqlite3.SQLITE_FUNCTION and second in functions:
+                seen.add(second)
+                return sqlite3.SQLITE_OK
+            if action == sqlite3.SQLITE_SELECT or (action == sqlite3.SQLITE_READ and first == "events"):
+                return sqlite3.SQLITE_OK
+            return sqlite3.SQLITE_DENY
+
+        db.execute("PRAGMA query_only = ON")
+        db.set_authorizer(authorize)
+        deadline = time.monotonic() + 5.0
+        db.set_progress_handler(lambda: int(time.monotonic() > deadline), 2000)
+        db.row_factory = sqlite3.Row
+        try:
+            cursor = db.execute(sql)
+            columns = [c[0] for c in cursor.description]
+            result = cursor.fetchmany(33)
+        except sqlite3.Error as exc:
+            raise ValueError(f"Invalid bounded training aggregate: {exc}") from exc
+        if (
+            not seen & aggregates
+            or not result
+            or len(result) > 32
+            or len(columns) > 12
+            or len(columns) != len(set(columns))
+        ):
+            raise ValueError("Return 1-32 aggregate rows with 1-12 uniquely named columns")
+        return {
+            "question": query.question,
+            "source": "Projected training histories excluding inner targets",
+            "sql": sql,
+            "columns": columns,
+            "rows": [dict(row) for row in result],
+        }
+    finally:
+        db.close()
+
+
+class SpecialistProposals:
+    def __init__(self, services: MethodServices):
+        self.services = services
+
+    def __call__(self, request: GenerateInput) -> ProposalBatch:
+        ctx = request.ctx
+        store = self.services.store
+        reasoner = self.services.reasoner
+        history = journal(store, int(ctx.round_id) - 1)
+        objective, proxies = ranking_settings(self.services, ctx.scenario)
+        if history["objective"] not in (None, objective.model_dump()):
+            raise ValueError("Start a new run when changing the task objective")
+        common = {
+            "round": ctx.round_id,
+            "goal": ctx.scenario.goal,
+            "constraints": request.scope.constraints,
+            "experiment_journal": history,
+            "formal_metric": objective.metric,
+            "formal_direction": objective.direction,
+            "layout": self.services.adapter.source_layout(ctx.scenario),
+            "editable_files": sorted(self.services.adapter.editable_files(
+                ctx.scenario, ctx.champion.artifacts.workspace)),
+            "knowledge": request.knowledge.model_dump(mode="json"),
+        }
+        prior = (carry_over(store, int(ctx.round_id) - 1)
+                 if self.services.config.search_policy == "sers_journal_pool" else {})
+        fresh_count = request.count - len(prior)
+        if fresh_count < len(ROLES):
+            raise ValueError("Round directive must reserve a fresh slot per specialist")
+        proposals = []
+        for index, (role, instruction) in enumerate(ROLES.items()):
+            count = (fresh_count + 2 - index) // 3
+            payload = {
+                **common,
+                "specialist": role,
+                "scope": instruction,
+                "count": count,
+                "screening_metric": proxies[role].model_dump(),
+                "instructions": "Produce distinct executable source changes; "
+                "use action={} for source edits. Describe the mechanism, control and observable checks. "
+                "Use historical successes and failures when present. Do not invent measurements.",
+            }
+            if role == "reward":
+                key = f"sers:query:{ctx.round_id}"
+                observed = store.get(key)
+                if observed is None:
+                    query_payload = {
+                        **common,
+                        "table": "events(history_length, item_frequency, position, next_gap)",
+                        "semantics": "One row per visible training event. next_gap is time to the user's next "
+                        "visible event or NULL at the end of the observed sequence. It is not long-term retention.",
+                        "instructions": "Design one read-only aggregate SELECT (COUNT, AVG, SUM, MIN or MAX) "
+                        "to motivate a possible reward or sample weighting change. Return 1-32 aggregate rows "
+                        "with uniquely named columns. CASE buckets, WHERE and GROUP BY are supported.",
+                    }
+                    for attempt in range(2):
+                        query = reasoner.complete("plan_reward_analysis", query_payload, RewardQuery)
+                        try:
+                            with training_view(self.services, ctx.scenario) as view:
+                                observed = query_training_events(view, query)
+                            break
+                        except ValueError as exc:
+                            if attempt:
+                                raise
+                            query_payload["correction"] = str(exc)
+                    store.put_once(key, observed)
+                payload["query_result"] = observed
+                write_json(ctx.run_dir / "rounds" / ctx.round_id / "reward-query.json", observed)
+            key = f"sers:nominations:{ctx.round_id}:{role}"
+            raw = store.get(key)
+            if raw is None:
+                batch = reasoner.complete(
+                    "generate_proposals", payload, proposal_response(count, source=True)
+                )
+                raw = []
+                for i, proposal in enumerate(batch.proposals, 1):
+                    candidate = proposal.model_copy(
+                        update={
+                            "proposal_id": f"{ctx.round_id}-{role}-{i}",
+                            "change_object": f"[{role}] {instruction} {proposal.change_object}",
+                        }
+                    )
+                    raw.append(candidate.model_dump(mode="json"))
+                store.put_once(key, raw)
+            proposals.extend(raw)
+        return ProposalBatch(proposals=[*proposals, *prior.values()])
+
+
+class SlowDecision(Contract):
+    selected: str
+    rationale: str = Field(min_length=1)
+    historical_evidence: list[str] = Field(
+        description="Relevant formal experiment IDs supplied in the journal; empty on cold start."
+    )
+
+
+def rank_candidates(reasoner, history, baseline, objective, proxies):
+    if type(baseline) not in (int, float) or not math.isfinite(baseline):
+        raise ValueError("Missing or invalid baseline metric: " + objective.metric)
+    for row in history["candidates"].values():
+        for outcome in row.get("formal_history", []):
+            if (outcome["metric"], outcome["direction"]) != (objective.metric, objective.direction):
+                raise ValueError("Cannot compare different formal objectives")
+    eligible = eligible_candidates(history)
+    if not eligible:
+        raise ProbeSelectionError(
+            "No candidate with a valid specialist measurement",
+            [f"result:{r['probe']}" for r in history["candidates"].values()],
+        )
+    previous = {f["experiment"] for row in history["candidates"].values() for f in row.get("formal_history", [])}
+    schema = create_model(
+        "SlowLoopDecision",
+        __base__=SlowDecision,
+        selected=(Literal[tuple(eligible)], ...),
+        historical_evidence=(
+            (list[Literal[tuple(sorted(previous))]], Field(min_length=1))
+            if previous
+            else (list[str], Field(max_length=0))
+        ),
+    )
+    ordered = {}
+    for row in eligible.values():
+        expected = proxies[row["role"]]
+        if (row["proxy"]["metric"], row["proxy"]["direction"]) != (expected.metric, expected.direction):
+            raise ValueError("Cannot compare different screening metrics within one role")
+    for role, spec in proxies.items():
+        role_candidates = [name for name, row in eligible.items() if row["role"] == role]
+        ordered[role] = sorted(
+            role_candidates, key=lambda name: eligible[name]["proxy"]["value"], reverse=spec.direction == "max"
+        )
+    decision = reasoner.complete(
+        "rank_experiment_journal",
+        {
+            "instructions": "Choose the top ONE candidate for a limited formal slot. "
+            f"{'Maximize' if objective.direction == 'max' else 'Minimize'} the formal {objective.metric}. "
+            "Compare proxies within their metric and direction only. Use measured historical formal outcomes "
+            "including negative transfers to refine the rankings. Select from the ENTIRE eligible pool. "
+            "The active candidate can stay, an untested nomination from any round can enter, "
+            "and a retired candidate can re-enter. Account for differences in parent and execution. "
+            "Cite relevant formal experiment IDs. Explain the trade-off.",
+            "formal_objective": objective.model_dump(),
+            "baseline_formal_score": baseline,
+            "journal": history,
+            "proxy_order_within_role": ordered,
+            "eligible": list(eligible),
+        },
+        schema,
+    )
+    return schema.model_validate(decision.model_dump())
+
+
+class NoNewFormalTraining(ProbeSelectionError):
+    """The controller has no dedicated skip signal. Route to the policy's no-plan hook."""
+
+
+class JournalRanking(ProbeScreeningSelector):
+    def _measure_one(self, request, index, proposal, scored, evidence, measurements):
+        try:
+            return super()._measure_one(request, index, proposal, scored, evidence, measurements)
+        except InvalidPlanOutput:
+            # Limit the failure to malformed probe planning. Provider/budget errors still propagate.
+            pid = f"probe-{request.ctx.round_id}-{index}"
+            if self.services.store.get("execution_plan:" + pid):
+                raise
+            ref = f"step:{pid}:plan:build_plan"
+            measurements[pid] = {"proposal_id": proposal.proposal_id, "status": "planning_failed",
+                                 "reason": "invalid structured plan", "reference": ref}
+            evidence.append(ref)
+
+    def __call__(self, request: SelectInput) -> Selection:
+        store, ctx = self.services.store, request.ctx
+        objective, proxies = ranking_settings(self.services, ctx.scenario)
+        baseline = store.get("result:baseline")["metrics"].get(objective.metric)
+        if type(baseline) not in (int, float) or not math.isfinite(baseline):
+            raise ValueError("Missing or invalid baseline metric: " + objective.metric)
+        prior = carry_over(store, int(ctx.round_id) - 1)
+        batch = {p.proposal_id: p for p in request.proposals.proposals}
+        if any(k not in batch or batch[k].model_dump(mode="json") != v for k, v in prior.items()):
+            raise ValueError("Missing or modified historical nomination in round directive")
+        fresh = [p for k, p in batch.items() if k not in prior]
+        if len(fresh) != self.services.config.proposal_count:
+            raise ValueError("Unexpected fresh nomination count")
+        screening = replace(request, proposals=ProposalBatch(proposals=fresh))
+        if store.get(f"sers:probes:{ctx.round_id}") is None:
+            try:
+                super().__call__(screening)
+            except ProbeSelectionError:
+                # No fresh survivors need not mean an empty historical pool.
+                if not store.get(f"probe_selection:{ctx.round_id}"):
+                    raise
+        measurements = store.get(f"probe_selection:{ctx.round_id}")["candidates"]
+        rows = {}
+        for i, proposal in enumerate(fresh):
+            pid = f"probe-{ctx.round_id}-{i}"
+            evidence_row = measurements.get(pid, {})
+            role = proposal.change_object.split("]", 1)[0].lstrip("[")
+            if role not in ROLES:
+                raise ValueError("Expected a proposal tagged with its specialist role")
+            metric, direction = proxies[role].metric, proxies[role].direction
+            value = evidence_row.get("metrics", {}).get(metric)
+            row = {
+                "role": role,
+                "hypothesis": proposal.hypothesis,
+                "change_object": proposal.change_object,
+                "probe": pid,
+                "round": ctx.round_id,
+                "status": evidence_row.get("status", "not_measured"),
+                "code_version": evidence_row.get("code_version"),
+                "parent": ctx.champion.experiment_id,
+                "execution": evidence_row.get("execution"),
+                "measurement_reference": evidence_row.get("reference"),
+                "failure": evidence_row.get("reason") or evidence_row.get("error"),
+                "proposal_reference": f"sers:nominations:{ctx.round_id}:{role}",
+            }
+            raw_result = store.get("result:" + pid, {})
+            attempts = raw_result.get("attempts", [])
+            if attempts:
+                row["changed_files"] = sorted(attempts[-1].get("evidence", {}).get("source_changes", {}))
+            if row["status"] == "success" and row["code_version"] and evidence_row.get("checks_passed"):
+                check_probe_view(evidence_row.get("artifacts", {}), ctx.scenario.protocol_id, row["code_version"])
+                if type(value) not in (float, int) or not math.isfinite(value):
+                    raise ValueError(f"Missing or invalid {role} screening metric: {metric} ({pid})")
+                row["proxy"] = {
+                    "metric": metric,
+                    "direction": direction,
+                    "value": value,
+                    "population": "training_inner_holdout",
+                }
+            rows[proposal.proposal_id] = row
+        store.put_once(f"sers:probes:{ctx.round_id}", rows)
+        history = journal(store, ctx.round_id)
+        key = f"sers:decision:{ctx.round_id}"
+        decision = store.get(key)
+        if decision is None:
+            ranked = rank_candidates(
+                self.services.reasoner, history, baseline, objective, proxies
+            )
+            chosen = ranked.selected
+            row = history["candidates"][chosen]
+            previous = history["active"]
+            decision = {
+                **ranked.model_dump(),
+                "objective": objective.model_dump(),
+                "round": ctx.round_id,
+                "action": ("retain" if chosen == previous else
+                           "reactivate" if row.get("formal") else "promote"),
+                "reuse_formal": (row["formal"]["experiment"] if row.get("formal") and
+                                 (chosen == previous or row["formal"]["experiment"] == ctx.champion.experiment_id)
+                                 else None),
+                "origin_round": row["round"],
+                "pool": list(eligible_candidates(history)),
+                "previous_active": previous,
+            }
+            store.put_once(key, decision)
+        chosen = decision["selected"]
+        row = history["candidates"][chosen]
+        probe = row["probe"]
+        receipt = store.get("probe_selection:" + row["round"])["candidates"][probe]
+        if decision["reuse_formal"]:
+            verified_origin(self.services, ctx, row, batch[chosen], formal=True)
+            publish_journal(store, ctx)
+            # This controller has no successful "no new formal plan" return type.
+            # Its policy.on_no_proposal hook consumes this explicit retention signal.
+            raise NoNewFormalTraining(
+                f"SERS {decision['action']} {chosen} using {decision['reuse_formal']}, no new formal training",
+                [key])
+        if chosen in prior:
+            if decision["action"] == "reactivate":
+                verified_origin(self.services, ctx, row, batch[chosen], formal=True)
+            probe, receipt = review_historical(self.services, screening, row, batch[chosen], receipt)
+        publish_journal(store, ctx)
+        return Selection(
+            proposal_id=chosen,
+            rationale=decision["rationale"],
+            probe_experiment_id=probe,
+            probe_code_version=receipt["code_version"],
+            probe_evidence={"experiment_id": probe, **receipt},
+        )
+
+def review_historical(services, request, row, proposal, receipt):
+    """Re-measure only the selected historical source on today's parent and budget."""
+    from openrse.runtime.budget import BudgetExceeded, child_budget, completion_groups
+    from openrse.runtime.research_context import execution_evidence
+    from openrse.execution.interfaces import FrameworkFailure
+
+    ctx, store = request.ctx, services.store
+    origin, measured = verified_origin(services, ctx, row, proposal)
+    if (receipt["proposal_id"] != proposal.proposal_id or receipt["code_version"] != row["code_version"]
+            or receipt["execution"] != row["execution"]):
+        raise ValueError("Historical probe receipt changed")
+
+    def editable(root):
+        files = services.adapter.editable_files(ctx.scenario, root)
+        contents = {}
+        for name, path in files.items():
+            if path.is_symlink() or not path.resolve().is_relative_to(root.resolve()):
+                raise ValueError("Editable file outside candidate workspace")
+            contents[name] = path.read_bytes()
+        return contents
+
+    before = editable(ctx.champion.artifacts.workspace)
+    after = editable(measured.artifacts.workspace)
+    patch = []
+    for name in sorted(before.keys() | after.keys()):
+        if before.get(name) == after.get(name):
+            continue
+        patch.extend(difflib.unified_diff(
+            before.get(name, b"").decode().splitlines(True), after.get(name, b"").decode().splitlines(True),
+            fromfile="a/" + name if name in before else "/dev/null",
+            tofile="b/" + name if name in after else "/dev/null"))
+    pid = f"probe-{ctx.round_id}-review"
+    task = (origin.details.implementation_task + "\nReplay the following measured candidate exactly. "
+            "The diff is against the current parent. Preserve all frozen checks and execution settings. "
+            "Do not introduce any other edits.\n" + "".join(patch))
+    plan = origin.model_copy(update={
+        "experiment_id": pid, "round_id": ctx.round_id, "parent_id": ctx.champion.experiment_id,
+        "details": origin.details.model_copy(update={"implementation_task": task})})
+    settings = execution_evidence(services, ctx, plan)["candidate_execution"]
+    if settings != receipt["execution"]:
+        raise ValueError("Historical candidate research settings changed")
+    budget = services.config.budget
+    reserve = budget.formal_reserve_calls + len(completion_groups(
+        services.config, request, purpose="screening")) * min(services.config.agent_step_limit, budget.min_agent_calls)
+    with child_budget(getattr(services.runner, "ledger", None), f"screening:{ctx.round_id}",
+                      max_calls=budget.probe_max_calls, reserve_calls=reserve):
+        result = services.run_experiment(plan, ctx)
+    if result.disposition in {"budget_exhausted", "cancelled"}:
+        raise BudgetExceeded(result.error or result.disposition,
+                             scope="cancelled" if result.disposition == "cancelled" else "task")
+    if result.disposition == "framework_error":
+        raise FrameworkFailure({"message": "Historical recheck failed", "result": "result:" + pid})
+    matches = (result.kind == "probe" and result.round_id == ctx.round_id and result.experiment_id == pid
+               and result.protocol_id == ctx.scenario.protocol_id and result.disposition == "measured"
+               and result.status == "success" and result.checks_passed
+               and result.parent_code_version == ctx.champion.code_version
+               and result.evaluated_code_version == result.code_version == row["code_version"]
+               and math.isfinite(result.metrics.get(row["proxy"]["metric"], math.nan)))
+    if matches:
+        check_probe_view(result.artifacts.model_dump(mode="json"), ctx.scenario.protocol_id, result.code_version)
+    review = {"origin": origin.experiment_id, "probe": pid, "parent": plan.parent_id,
+              "same_candidate_verified": matches, "metrics": result.metrics, "code_version": result.code_version}
+    key = f"sers:review:{ctx.round_id}"
+    if not store.put_once(key, review) and store.get(key) != review:
+        raise ValueError("Historical recheck changed on resume")
+    if not matches:
+        publish_journal(store, ctx)
+        raise ProbeSelectionError("Recheck did not reproduce historical source and measurement", ["result:" + pid])
+    checks = result.attempts[-1].evidence if result.attempts else {}
+    return pid, {"proposal_id": proposal.proposal_id, "checked_origin": origin.experiment_id,
+        "reference": "result:" + pid, "status": result.status, "checks_passed": True,
+        "metrics": result.metrics, "execution": settings, "code_version": result.code_version,
+        "artifacts": result.artifacts.model_dump(mode="json"),
+        "observations": [f.model_dump(mode="json") for f in result.analysis.feedback] if result.analysis else [],
+        "intent_checks": checks.get("implementation", {}).get("intent_checks", []),
+        "mechanism_checks": checks.get("training", {}).get("mechanism_checks", []),
+        "observation_issues": checks.get("observation_issues", {})}

@@ -1,0 +1,975 @@
+{
+  "run": "hstu-sers-specialist-plan-20261205-01",
+  "status": "completed",
+  "metric": "ndcg_at_10",
+  "seed": 2024,
+  "model": "DeepSeek V4.1 Flash (1017)",
+  "harness": "direct_llm",
+  "max_tokens": 16384,
+  "steps": {
+    "failed": 1,
+    "skipped": 2,
+    "success": 64
+  },
+  "trials": {
+    "baseline": {
+      "status": "success",
+      "metrics": {
+        "ndcg_at_10": 0.06650264234699418
+      },
+      "kind": "baseline",
+      "hashes": {
+        "checkpoint": "f7b07d157e96c67a5290109bbdfe1e46def6f4af6b616164fce2bba74f546eca",
+        "execution": "e534956019406c6a7eadaccab6ef39c485667604b780354d55d95f66c12de72d",
+        "protocol": "4c4a94c04c5ddc608ef406be95ff39335a973b76b5bcfa8a35bcfdcfb127ecbb",
+        "training": "550b42c8f6de5d64f3d58f26d5bee51a2af70b2b33bb0236aa8824b8da44f043",
+        "truth": "a9930041afbc4b420b721a3c956728e7087674c1a9e4ee4f7e3b6aa7c4c87415",
+        "validation": "8e27aa8e18f0a7c7bf5a4ed4d6ace2085b8f0c1646071279786f08a49eaabe6a"
+      },
+      "version": "791a9b827a7313369acf76310fdb0deb7047dad10a1735eef5b6825d00c8b5ad",
+      "parent": null,
+      "probe": null,
+      "proposal": "baseline",
+      "epochs": 42,
+      "steps": 7343,
+      "users": 22363,
+      "checks": [],
+      "executed_change_files": []
+    },
+    "probe-001-0": {
+      "status": "success",
+      "metrics": {
+        "inner_validation_nll": 10.712013806170765,
+        "ndcg_at_10": 0.002623718999584965
+      },
+      "kind": "probe",
+      "hashes": {
+        "checkpoint": "38427103dfa5103bd3e6020796cc10046a3e9d63e384442e4077c1279c82f96b",
+        "execution": "729130bda0bf495ae00c04db6724fdda5fee318a7698dfa7ec66cccd0ab96a9a",
+        "protocol": "b5824c5b0b24332f1d8c642da349f6833f6be98a8647c19da9efa133dff85c37",
+        "training": "41f511d3dac1e62cc66bafbe3b4a6e07256317f8d5cfcd6eafa522cbf245d7c3",
+        "truth": "ccef85a053743179f47eea0a03e5b9df38edad72475d474a24a5d2e38a04b73f",
+        "validation": "2f66425cc1a90d83fb5028a28bd8c6a084cbd48afa42e26a29f76af7bd087555"
+      },
+      "version": "b1b376615cc6282ba6149c319d09649d56cae90dd656d4ec9b72209ab1312be5",
+      "parent": "baseline",
+      "probe": null,
+      "proposal": "001-optimizer-1",
+      "epochs": 1,
+      "steps": 13,
+      "users": 2048,
+      "checks": [
+        {
+          "name": "warmup_cosine_schedule_intent",
+          "kind": "intent",
+          "status": "passed",
+          "passed": true,
+          "sha256": "52fd5cad501c658fa9563aaae45a4e96a3f36532d98c275b7cf4440f6a259781"
+        },
+        {
+          "name": "schedule_and_weight_decay_mechanism",
+          "kind": "mechanism",
+          "status": "passed",
+          "passed": true,
+          "sha256": "fe7ca94c6fcc2906ef1de7dd94adc0f7e73e9754c45ab3062cd75ed74f9c42b0"
+        }
+      ],
+      "executed_change_files": [
+        "train.py"
+      ]
+    },
+    "probe-001-1": {
+      "status": "success",
+      "metrics": {
+        "inner_validation_nll": 9.236158818539424,
+        "ndcg_at_10": 0.0016823303049741916
+      },
+      "kind": "probe",
+      "hashes": {
+        "checkpoint": "4f146d803c748976482200154cd808335aecd7e70f9bd4176a82f15f83a90ad0",
+        "execution": "4adf26c746218086ebc86d1ef7059731549e9f50f4053efed9b67c2df50f5276",
+        "protocol": "f55b1d196ebe81b90521b5e8ae4fbca27b3b339d60dd1315c09f8d1cc06b5d35",
+        "training": "1344b936ae259f16a1a3d5e63fd473e9f347c808dda2d3f5f42313809fbb69d1",
+        "truth": "ccef85a053743179f47eea0a03e5b9df38edad72475d474a24a5d2e38a04b73f",
+        "validation": "66299e501ae3f808d26a95f04ffd8f9850ac81cd8e2ae84d17e8628d12c262ba"
+      },
+      "version": "f6e9790371583abe557245ec0de95b2d489d02c3d0a7c0ba24c350ce08413740",
+      "parent": "baseline",
+      "probe": null,
+      "proposal": "001-architecture-1",
+      "epochs": 1,
+      "steps": 13,
+      "users": 2048,
+      "checks": [
+        {
+          "name": "intent-checkpoint-roundtrip",
+          "kind": "intent",
+          "status": "passed",
+          "passed": true,
+          "sha256": "65cbbd1aa84d1475b7c56a988f9c72c1debcd8ff7d337f448b68b5cb610f5c5f"
+        },
+        {
+          "name": "intent-training-path-gradients",
+          "kind": "intent",
+          "status": "passed",
+          "passed": true,
+          "sha256": "a252fbc00afd0ddb7d6276eb5f533fbf72adfa8da6fc246af62e4fdf1b9171d9"
+        },
+        {
+          "name": "intent-zero-init-invariance",
+          "kind": "intent",
+          "status": "passed",
+          "passed": true,
+          "sha256": "89bb6d423123a72f58c9cbbaf7f861a4632d53c84a15d3b1debec6b52e3cf424"
+        },
+        {
+          "name": "mechanism-shared-weights-and-objective",
+          "kind": "mechanism",
+          "status": "error",
+          "passed": null,
+          "sha256": "7793f161d200617b3012b3f57f87c5559b72423d01c18ca15b2534f8ddd35b19",
+          "criterion": "The candidate checkpoint's shared parameter keys have the same shapes as the parent checkpoint and load into the parent-compatible model; score_hidden has the same parameter shape and no new score_hidden weights. The candidate source and training receipt show the same optimizer class and unchanged cross-entropy objective as the parent, no validation supervision, and the only additional trainable parameter group is the output adapter."
+        },
+        {
+          "name": "mechanism-trained-adapter-participation",
+          "kind": "mechanism",
+          "status": "error",
+          "passed": null,
+          "sha256": "8a6767a6f6560147f9abd93e48170ec65f3ee0543950c364cfbe4f0c132c3778",
+          "criterion": "Load the candidate checkpoint: at least one adapter parameter tensor is not all zero and the final adapter Linear weight or bias differs from the zero-initialized value. The candidate training receipt shows at least one completed optimizer step and parameter update. On synthetic inputs in eval mode, the adapter-enabled candidate query output differs from the same candidate weights with the adapter residual disabled or final adapter layer zeroed by more than a small tolerance, while query output shape remains (B, embedding_dim) and score_hidden output shape remains (B, num_items)."
+        }
+      ],
+      "executed_change_files": [
+        "train.py",
+        "model.py"
+      ]
+    },
+    "probe-001-2": {
+      "status": "success",
+      "metrics": {
+        "inner_validation_nll": 10.588004885055891,
+        "ndcg_at_10": 0.008393743008277586
+      },
+      "kind": "probe",
+      "hashes": {
+        "checkpoint": "6dd03eea6439180b03e0bc7c6f50daa2bd0e40205725155fb64a00c847581b58",
+        "execution": "729130bda0bf495ae00c04db6724fdda5fee318a7698dfa7ec66cccd0ab96a9a",
+        "protocol": "ce2a4829b6566a3892c1ce04e27998d7c87d0e486de429582f68f89e742b0ca5",
+        "training": "2ea67feecdf582eae9c892ea109e091bfa29b9aa9321107164cff86c38f4fd2c",
+        "truth": "ccef85a053743179f47eea0a03e5b9df38edad72475d474a24a5d2e38a04b73f",
+        "validation": "585803913ff92c5341904644dba81f40202fcdb31691ee324468f1c086acbe96"
+      },
+      "version": "c708f5b0e94ad09446bae856de8901f3ffcde51385b0cc41cf537d145afbbcc3",
+      "parent": "baseline",
+      "probe": null,
+      "proposal": "001-reward-1",
+      "epochs": 1,
+      "steps": 13,
+      "users": 2048,
+      "checks": [
+        {
+          "name": "intent_inference_contract_unchanged",
+          "kind": "intent",
+          "status": "passed",
+          "passed": true,
+          "sha256": "027ec659a1d7640019e09c96c1552f083a492911faf9c54ecad6e77159dd73a3"
+        },
+        {
+          "name": "intent_weight_tensor_construction",
+          "kind": "intent",
+          "status": "passed",
+          "passed": true,
+          "sha256": "06bcdb05faa66e609e68184cd28690eb813af35c600572c658e69ba24e7b35aa"
+        },
+        {
+          "name": "mechanism_probe_budget_consumed",
+          "kind": "mechanism",
+          "status": "passed",
+          "passed": true,
+          "sha256": "b50f297a458784f0c8bb565765f80d7c8e692ad54ec2205be6929e061330008a"
+        },
+        {
+          "name": "mechanism_weighted_loss_participates",
+          "kind": "mechanism",
+          "status": "error",
+          "passed": null,
+          "sha256": "98d5afbc38b9032d00b374c96c81254e4b070216553a93bcc4ebdf9fed9ed41c",
+          "criterion": "Using the candidate source and a synthetic CPU batch with at least two valid targets whose normalized weights differ, fixed logits, and fixed targets, the candidate loss path returns a finite scalar equal to sum_i(w_i * CE_i)/sum_i(w_i) within 1e-6 and its gradient with respect to the logits differs from the uniform cross-entropy gradient. The candidate training receipts show at least one optimizer step and a saved candidate checkpoint."
+        }
+      ],
+      "executed_change_files": [
+        "train.py"
+      ]
+    },
+    "exp-001": {
+      "status": "success",
+      "metrics": {
+        "ndcg_at_10": 0.06420537626452816
+      },
+      "kind": "formal",
+      "hashes": {
+        "checkpoint": "aa10042f5af617a0a89a7c2d67e877433dc8ccb7673986717bea77b1dd890f7a",
+        "execution": "faf5d25e375bb9474bc58173e8439185e5602e35c64450dc5cbbd0edcae100e2",
+        "protocol": "0c8676fb663c6cc7a15b4ff377f1b49efdf7d0bb193f9cbe1d2733a77a36096b",
+        "training": "a5d7e7ffe65205c93678c56b99511626a4f32639eadf5549994c3ce516eeb22f",
+        "truth": "a9930041afbc4b420b721a3c956728e7087674c1a9e4ee4f7e3b6aa7c4c87415",
+        "validation": "8dbd126c348e57400898488a20bd966b41868d10c832b303ee2a5ac40c7757df"
+      },
+      "version": "c708f5b0e94ad09446bae856de8901f3ffcde51385b0cc41cf537d145afbbcc3",
+      "parent": "baseline",
+      "probe": "probe-001-2",
+      "proposal": "001-reward-1",
+      "epochs": 28,
+      "steps": 4894,
+      "users": 22363,
+      "checks": [
+        {
+          "name": "intent_inference_contract_unchanged",
+          "kind": "intent",
+          "status": "passed",
+          "passed": true,
+          "sha256": "5ff42a8550b459e7c4020e9b2f14da4a894011fbefb194a2cc497f47729d6263"
+        },
+        {
+          "name": "intent_weight_tensor_construction",
+          "kind": "intent",
+          "status": "passed",
+          "passed": true,
+          "sha256": "49def86a988d8ab902406be4c2d973447fc268c689d8d2db608a670b684a6af3"
+        },
+        {
+          "name": "mechanism_probe_budget_consumed",
+          "kind": "mechanism",
+          "status": "failed",
+          "passed": false,
+          "sha256": "d6b28a20583e05ca37ec8cfa6d214b7122f08eb7ab84d02d2d51849a4101298f",
+          "criterion": "The candidate training receipts record at least one optimizer step, training_user_count <= 2048, and stage_epochs <= 1 for the probe; a candidate checkpoint exists and loads with the parent checkpoint schema. The parent receipt is not used to claim probe steps."
+        },
+        {
+          "name": "mechanism_weighted_loss_participates",
+          "kind": "mechanism",
+          "status": "passed",
+          "passed": true,
+          "sha256": "41333dea645bc9b458fac7629b286cce1ec7d95132ef681bc3e3c04aa9d65be2"
+        }
+      ],
+      "executed_change_files": [
+        "train.py"
+      ]
+    },
+    "probe-002-0": {
+      "status": "success",
+      "metrics": {
+        "inner_validation_nll": 10.578171519538603,
+        "ndcg_at_10": 0.003975713128148434
+      },
+      "kind": "probe",
+      "hashes": {
+        "checkpoint": "23cd13843a37a758c3c350811301d7031f99edf71fbc67d99cdb05ae57cf5bfe",
+        "execution": "4adf26c746218086ebc86d1ef7059731549e9f50f4053efed9b67c2df50f5276",
+        "protocol": "876df7eb79e85574a574a8b7c21fa71357300102b41d8e364c8a267e757f1bc7",
+        "training": "8a47d713331fc8f43bcf6d3b398710a9e6735c332aff4c8ff4e7932a12d5f80d",
+        "truth": "ccef85a053743179f47eea0a03e5b9df38edad72475d474a24a5d2e38a04b73f",
+        "validation": "b805089f33f691e927f40e8cdfc88c23c142e2989b0d4edd50cb1222ea2b688b"
+      },
+      "version": "ea64e9b37961e69a1c91675a9bd324eb6dc69ca887198b6895005130c65f76df",
+      "parent": "baseline",
+      "probe": null,
+      "proposal": "002-optimizer-1",
+      "epochs": 1,
+      "steps": 13,
+      "users": 2048,
+      "checks": [
+        {
+          "name": "intent_inference_contract_invariance",
+          "kind": "intent",
+          "status": "passed",
+          "passed": true,
+          "sha256": "587933983e586b366e09923ae8486a2797c15d1dfce6e7df8ae8855189ba65f5"
+        },
+        {
+          "name": "intent_optimizer_groups_warmup_cosine",
+          "kind": "intent",
+          "status": "passed",
+          "passed": true,
+          "sha256": "e9ade72ec004bff0ac8e6b00fa42e03442c698abf0651f6c1d187b00ad59a9b0"
+        },
+        {
+          "name": "mechanism_optimizer_schedule_participates",
+          "kind": "mechanism",
+          "status": "passed",
+          "passed": true,
+          "sha256": "e89fc075746494c7699fbf8c0753df99b8a706ecb0d5e6058457e605dc2a7d76"
+        }
+      ],
+      "executed_change_files": [
+        "train.py"
+      ]
+    },
+    "probe-002-1": {
+      "status": "failed",
+      "metrics": {},
+      "kind": "probe",
+      "hashes": {
+        "checkpoint": "bc40cc51ef20a454ab149bfa6dedb712f0740872127a0bb8c3c4723544e95c35",
+        "execution": "4adf26c746218086ebc86d1ef7059731549e9f50f4053efed9b67c2df50f5276",
+        "training": "e3be31612f388486da5c0bcd9c004ba15d6d9622daa19814d101ee84d7215739"
+      },
+      "version": "38dea4964c1f21775909498b7625f0313e0115d00bb3534981fefe3465fca8e3",
+      "error": "Candidate API call limit (80) reached before scoring",
+      "rescore": {
+        "experiment": "probe-002-1",
+        "metrics": {
+          "ndcg_at_10": 0.008695791382998851,
+          "inner_validation_nll": 10.566294622294496
+        },
+        "original_status": "failed",
+        "used_for_ranking": false,
+        "checkpoint": "bc40cc51ef20a454ab149bfa6dedb712f0740872127a0bb8c3c4723544e95c35",
+        "protocol_sha256": "19157e9ecc6660861718bf5000db389ddb313ef9b0acf62f0a4985c4b376bd01",
+        "reason": "Training-only holdout CPU rescoring after the candidate exhausted 80 calls. No agent, update or promotion."
+      },
+      "parent": "baseline",
+      "probe": null,
+      "proposal": "002-architecture-1",
+      "epochs": 1,
+      "steps": 13,
+      "users": 2048,
+      "checks": [
+        {
+          "name": "intent_checkpoint_round_trip_and_scoring_contract",
+          "kind": "intent",
+          "status": "passed",
+          "passed": true,
+          "sha256": "9b459a3e2da05b5a2c01b93f84824a842fe9b9713a9e11b2aaaf93c4b6c4065a"
+        },
+        {
+          "name": "intent_padding_mask_is_length_aware",
+          "kind": "intent",
+          "status": "failed",
+          "passed": false,
+          "sha256": "48702e62c4fb5a358ba240b19836eea1872db1ad677d7623018c050469438426",
+          "criterion": "On a synthetic CPU batch with at least two rows and nonuniform lengths, the candidate accepts explicit lengths and produces hidden states with shape [batch, sequence, embedding_dim] and item scores with shape [batch, num_items]. Two forwards that differ only in padded item/timestamp values produce identical valid-position hidden states and identical scores within 1e-6. A parent control run through the same synthetic batch without the new length/mask path must show a measurable change in valid-position hidden states or scores under the same padded perturbation, establishing a real change rather than a pre-existing invariant."
+        }
+      ],
+      "executed_change_files": [
+        "train.py",
+        "model.py"
+      ]
+    },
+    "probe-002-2": {
+      "status": "success",
+      "metrics": {
+        "inner_validation_nll": 10.490711377215657,
+        "ndcg_at_10": 0.0062580468411248535
+      },
+      "kind": "probe",
+      "hashes": {
+        "checkpoint": "2932e81571cff42b0d53778a2d7cf12328550d78f0f544edbe480018938efcd1",
+        "execution": "729130bda0bf495ae00c04db6724fdda5fee318a7698dfa7ec66cccd0ab96a9a",
+        "protocol": "e7096510b2f2818f736218a140d16eab60560b7237185c68a2d4990de27fbced",
+        "training": "9f0531202b31b87bac8ab4cf007ce76d12ee7cfa379542ca6fcad6590f50afd7",
+        "truth": "ccef85a053743179f47eea0a03e5b9df38edad72475d474a24a5d2e38a04b73f",
+        "validation": "d0050d39d0daa0ec3d05fa2324149894d54a10aea47fcc8a78116f4e208a0e5a"
+      },
+      "version": "3f2f8fff1dfa3bee8d4822372cede759326bdd366bb18e441cc922616684dc90",
+      "parent": "baseline",
+      "probe": null,
+      "proposal": "002-reward-1",
+      "epochs": 1,
+      "steps": 13,
+      "users": 2048,
+      "checks": [
+        {
+          "name": "intent_inference_checkpoint_contract_unchanged",
+          "kind": "intent",
+          "status": "error",
+          "passed": null,
+          "sha256": "e89074815df1930fb5f47635a714ce43e02ccf180342f43e96e70bef7dddf848",
+          "criterion": "The candidate source does not modify model.py, evaluate.py, or common.py, and the candidate's checkpoint-writing code uses the same top-level state keys (model_state, model_config, epoch) as the parent. The parent checkpoint remains loadable as HSTUModel(**model_config), and the query/score_hidden interface is unchanged."
+        },
+        {
+          "name": "intent_tail_mask_and_negative_sampling",
+          "kind": "intent",
+          "status": "error",
+          "passed": null,
+          "sha256": "76df97f56c1d781d7e4e0e02aef36967410b865f5b1c75f0c011334ef0cbce0d",
+          "criterion": "On a synthetic CPU batch with at least two rows, known valid target positions, and a known item-frequency vector, the candidate's tail selection marks exactly the last min(reward_tail, valid_target_count) valid target positions in each row, selecting all valid positions when valid_target_count <= reward_tail. Negative-sampling probabilities derived from bincount(items, minlength=num_items)[1:] raised to negative_power are finite, nonnegative, and normalized to sum to 1 within 1e-6 over item IDs 1..num_items. Sampled negative IDs are always in [1, num_items], never 0, and never equal the corresponding positive target. With reward_weight=0, the candidate training loss equals the parent uniform cross-entropy over all valid targets within 1e-6 on the same synthetic logits and targets."
+        },
+        {
+          "name": "mechanism_auxiliary_ranking_participates",
+          "kind": "mechanism",
+          "status": "error",
+          "passed": null,
+          "sha256": "1f7179dfcb0a41dd44b6d0e11a1cf3959932bf464b7528d2711e1d8af364ed4e",
+          "criterion": "Using the candidate source and a synthetic CPU batch with fixed logits, fixed valid targets, and sampled negatives, the auxiliary term is finite and strictly positive for at least one target-negative pair with positive_logit - negative_logit < ranking_margin; its gradient with respect to the logits differs from the uniform cross-entropy gradient on selected tail targets. Candidate training receipts show at least one optimizer step and a saved candidate checkpoint, and the checkpoint loads with the parent schema."
+        },
+        {
+          "name": "mechanism_probe_budget_consumed",
+          "kind": "mechanism",
+          "status": "error",
+          "passed": null,
+          "sha256": "cbb24939207d32d7a5799d2a7e2a1f0ce50046765f3083016b4a935e0de9c91d",
+          "criterion": "Candidate training receipts record at least one optimizer step, training_user_count <= 2048, and stage_epochs <= 1 for the probe; a candidate checkpoint exists and loads with the parent checkpoint schema. The parent receipt is not used to claim probe steps."
+        }
+      ],
+      "executed_change_files": [
+        "train.py"
+      ]
+    },
+    "exp-002": {
+      "status": "success",
+      "metrics": {
+        "ndcg_at_10": 0.06498127422864303
+      },
+      "kind": "formal",
+      "hashes": {
+        "checkpoint": "a26462892e3465047224146544fa912beed5fd6f81c07a7d063a03aeb4ada9b0",
+        "execution": "faf5d25e375bb9474bc58173e8439185e5602e35c64450dc5cbbd0edcae100e2",
+        "protocol": "d865fba8262c57af0b360721f10438a336aaf8308717b6524ddc1e66fc451aad",
+        "training": "f19b27d5ebcc4f9b21e97ae40657fb6f7bb1b1c2013b0dc8656708d3039350da",
+        "truth": "a9930041afbc4b420b721a3c956728e7087674c1a9e4ee4f7e3b6aa7c4c87415",
+        "validation": "d81811708686dd3a904a09dbca3ef661bb8e8a73c42e13b864f6a0306a1197ae"
+      },
+      "version": "3f2f8fff1dfa3bee8d4822372cede759326bdd366bb18e441cc922616684dc90",
+      "parent": "baseline",
+      "probe": "probe-002-2",
+      "proposal": "002-reward-1",
+      "epochs": 46,
+      "steps": 8042,
+      "users": 22363,
+      "checks": [
+        {
+          "name": "intent_inference_checkpoint_contract_unchanged",
+          "kind": "intent",
+          "status": "passed",
+          "passed": true,
+          "sha256": "361b5c82f5e7e32f71f7ea0c7bfcd0ea89715208c0a8a6c006f7de75fa009578"
+        },
+        {
+          "name": "intent_tail_mask_and_negative_sampling",
+          "kind": "intent",
+          "status": "passed",
+          "passed": true,
+          "sha256": "dc9979f9bddffc2d3d8ab4cb7941bd3afd61fd363a4dc4e17916bf1279581e41"
+        },
+        {
+          "name": "mechanism_auxiliary_ranking_participates",
+          "kind": "mechanism",
+          "status": "error",
+          "passed": null,
+          "sha256": "961822881153be3d1ce4d485174ebee7dd88d27abd59c55cf718fa581d43e632",
+          "criterion": "Using the candidate source and a synthetic CPU batch with fixed logits, fixed valid targets, and sampled negatives, the auxiliary term is finite and strictly positive for at least one target-negative pair with positive_logit - negative_logit < ranking_margin; its gradient with respect to the logits differs from the uniform cross-entropy gradient on selected tail targets. Candidate training receipts show at least one optimizer step and a saved candidate checkpoint, and the checkpoint loads with the parent schema."
+        },
+        {
+          "name": "mechanism_probe_budget_consumed",
+          "kind": "mechanism",
+          "status": "failed",
+          "passed": false,
+          "sha256": "26c6ece39fedc024e73553066b5630ddc0c629076c88a2bfbd7cbecdbe105f63",
+          "criterion": "Candidate training receipts record at least one optimizer step, training_user_count <= 2048, and stage_epochs <= 1 for the probe; a candidate checkpoint exists and loads with the parent checkpoint schema. The parent receipt is not used to claim probe steps."
+        }
+      ],
+      "executed_change_files": [
+        "train.py"
+      ]
+    }
+  },
+  "rankings": [
+    {
+      "pool": [
+        "001-architecture-1",
+        "001-optimizer-1",
+        "001-reward-1"
+      ],
+      "selected": "001-reward-1",
+      "previous_active": null,
+      "origin_round": "001",
+      "historical_evidence": [],
+      "reuse_formal": null
+    },
+    {
+      "pool": [
+        "001-architecture-1",
+        "001-optimizer-1",
+        "001-reward-1",
+        "002-optimizer-1",
+        "002-reward-1"
+      ],
+      "selected": "002-reward-1",
+      "previous_active": "001-reward-1",
+      "origin_round": "002",
+      "historical_evidence": [
+        "exp-001"
+      ],
+      "reuse_formal": null
+    }
+  ],
+  "offline_replay": [
+    [
+      "probe-001-0",
+      "001-optimizer-1",
+      "training_plan"
+    ],
+    [
+      "probe-001-1",
+      "001-architecture-1",
+      "model_plan"
+    ],
+    [
+      "probe-001-2",
+      "001-reward-1",
+      "training_plan"
+    ],
+    [
+      "exp-001",
+      "001-architecture-1",
+      "model_plan"
+    ],
+    [
+      "probe-002-0",
+      "002-optimizer-1",
+      "training_plan"
+    ],
+    [
+      "probe-002-1",
+      "002-architecture-1",
+      "model_plan"
+    ],
+    [
+      "probe-002-2",
+      "002-reward-1",
+      "training_plan"
+    ],
+    [
+      "exp-002",
+      "002-architecture-1",
+      "model_plan"
+    ]
+  ],
+  "harness_invocations": {
+    "self_evolverec_diagnostic_evaluation/direct_llm": 18,
+    "self_evolverec_sim/direct_llm": 18,
+    "self_evolverec_diag/direct_llm": 18,
+    "self_evolverec_retrieval/direct_llm": 12,
+    "self_evolverec_proposal/direct_llm": 12,
+    "self_evolverec_diagnostic_evaluation/mini_swe": 18,
+    "self_evolverec_sim/mini_swe": 18,
+    "self_evolverec_diag/mini_swe": 18,
+    "self_evolverec_retrieval/mini_swe": 12,
+    "self_evolverec_proposal/mini_swe": 12,
+    "sers_specialists/direct_llm": 30,
+    "sers_journal_ranking/direct_llm": 21,
+    "sers_screen_analysis/direct_llm": 2,
+    "sers_specialists/mini_swe": 2,
+    "sers_journal_ranking/mini_swe": 2,
+    "sers_screen_analysis/mini_swe": 2,
+    "sers_specialist_plan/direct_llm": 6,
+    "sers_specialist_plan/mini_swe": 6
+  },
+  "source": {
+    "src/openrse/proposal/methods/sers.py": "7b7ff3fd8e3bd0a701fcc4324480d636c37d05f3ce7ca6a83ba0e02150cda8a5",
+    "src/openrse/proposal/methods/__init__.py": "bc4dd294eef46d30c5715ea1d9d42564a5ece66677616fb20c2e1114ce5059d8",
+    "configs/tasks/hstu_sers.yaml": "7eee496f485a9f5038708b2513a196ca30a61ec191ac4466dda969ecd312c737",
+    "tests/test_paper_methods.py": "4ad27d6c499c169ac5f8664b8c485061fe5cc0c7b1b897c41a93eafd425832e2"
+  },
+  "failed_steps": [
+    [
+      "002:probe-002-1",
+      "run_training",
+      "BudgetExceeded"
+    ]
+  ],
+  "independent_checks": [
+    {
+      "source": "independent CPU replay",
+      "parent_checkpoint": "f7b07d157e96c67a5290109bbdfe1e46def6f4af6b616164fce2bba74f546eca",
+      "candidate_checkpoint": "aa10042f5af617a0a89a7c2d67e877433dc8ccb7673986717bea77b1dd890f7a",
+      "steps": 4894,
+      "added_keys": [],
+      "status": "passed",
+      "loss": 1.6539271853852793,
+      "absolute_error": 4.373112871824958e-08,
+      "max_gradient_delta": 0.040826234361246466,
+      "executed_line": 187,
+      "script_sha256": "a2053445e35fe090c5591463aac5cb648c2277a6cec65c422d3190e078451e97",
+      "experiment": "001"
+    },
+    {
+      "source": "independent CPU replay",
+      "parent_checkpoint": "f7b07d157e96c67a5290109bbdfe1e46def6f4af6b616164fce2bba74f546eca",
+      "candidate_checkpoint": "a26462892e3465047224146544fa912beed5fd6f81c07a7d063a03aeb4ada9b0",
+      "steps": 8042,
+      "added_keys": [],
+      "status": "failed_cross_user_alignment",
+      "checkpoint_schema": true,
+      "tail_mask": true,
+      "negative_sampling": true,
+      "aux_positive": true,
+      "source_sha256": "b00c180d96d187f00e57bd80ba32ff9da3cdb81b267afa495117ceee9f1dfd1d",
+      "expected_gradient_rows": [
+        false,
+        true,
+        true,
+        true
+      ],
+      "observed_gradient_rows": [
+        true,
+        true,
+        true,
+        false
+      ],
+      "patched_gradient_rows": [
+        false,
+        true,
+        true,
+        true
+      ],
+      "patch_sha256": "4c9e80de13b0e19e9cd85f3d2ca96a53687ab2a9e4c172fe1e42c71bc82ee5ff",
+      "patched_cpu_test": true,
+      "original_unchanged": true,
+      "script_sha256": "87661c878dbb69d35db6e5907cd68f20b5d5bbea56f5cf27c458b5fb0f3035c4",
+      "experiment": "002"
+    },
+    {
+      "source": "independent CPU replay",
+      "parent_checkpoint": "f7b07d157e96c67a5290109bbdfe1e46def6f4af6b616164fce2bba74f546eca",
+      "candidate_checkpoint": "4f146d803c748976482200154cd808335aecd7e70f9bd4176a82f15f83a90ad0",
+      "steps": 13,
+      "added_keys": [
+        "output_adapter.0.bias",
+        "output_adapter.0.weight",
+        "output_adapter.3.bias",
+        "output_adapter.3.weight",
+        "output_norm.bias",
+        "output_norm.weight"
+      ],
+      "status": "passed",
+      "optimizer": "torch.optim.adamw.AdamW",
+      "final_layer_max_abs": 0.011229888536036015,
+      "query_max_abs_change": 0.2824300229549408,
+      "output_shape": [
+        3,
+        12101
+      ],
+      "script_sha256": "8eb9d4ea2e588f57c3fed2488262ab1f0d2e35c56f78acfc226e63e7e3c2e6ee",
+      "experiment": "001/experiments/probe-001-1"
+    },
+    {
+      "source": "independent CPU replay",
+      "parent_checkpoint": "f7b07d157e96c67a5290109bbdfe1e46def6f4af6b616164fce2bba74f546eca",
+      "candidate_checkpoint": "6dd03eea6439180b03e0bc7c6f50daa2bd0e40205725155fb64a00c847581b58",
+      "steps": 13,
+      "added_keys": [],
+      "status": "passed",
+      "loss": 1.6539271853852793,
+      "absolute_error": 4.373112871824958e-08,
+      "max_gradient_delta": 0.040826234361246466,
+      "executed_line": 187,
+      "script_sha256": "a2053445e35fe090c5591463aac5cb648c2277a6cec65c422d3190e078451e97",
+      "experiment": "001/experiments/probe-001-2"
+    },
+    {
+      "source": "independent CPU replay",
+      "parent_checkpoint": "f7b07d157e96c67a5290109bbdfe1e46def6f4af6b616164fce2bba74f546eca",
+      "candidate_checkpoint": "2932e81571cff42b0d53778a2d7cf12328550d78f0f544edbe480018938efcd1",
+      "steps": 13,
+      "added_keys": [],
+      "status": "failed_cross_user_alignment",
+      "checkpoint_schema": true,
+      "tail_mask": true,
+      "negative_sampling": true,
+      "aux_positive": true,
+      "source_sha256": "b00c180d96d187f00e57bd80ba32ff9da3cdb81b267afa495117ceee9f1dfd1d",
+      "expected_gradient_rows": [
+        false,
+        true,
+        true,
+        true
+      ],
+      "observed_gradient_rows": [
+        true,
+        true,
+        true,
+        false
+      ],
+      "patched_gradient_rows": [
+        false,
+        true,
+        true,
+        true
+      ],
+      "patch_sha256": "4c9e80de13b0e19e9cd85f3d2ca96a53687ab2a9e4c172fe1e42c71bc82ee5ff",
+      "patched_cpu_test": true,
+      "original_unchanged": true,
+      "script_sha256": "87661c878dbb69d35db6e5907cd68f20b5d5bbea56f5cf27c458b5fb0f3035c4",
+      "experiment": "002/experiments/probe-002-2"
+    }
+  ],
+  "plan_responses": [
+    {
+      "task": "build_plan",
+      "attempt": 1,
+      "valid": false,
+      "finish_reason": "length",
+      "prompt": 21348,
+      "completion": 16384,
+      "chars": 5792,
+      "input_digest": "4e6e7b4615f141c4adde677ba490c0678136bce3de4f4fe187d98b06bf24c830",
+      "domain": "training",
+      "method": "training_plan",
+      "proposal": "001-optimizer-1",
+      "schema_error_type": "json_invalid",
+      "schema_location": "result",
+      "error": "Unterminated string starting at",
+      "position": 5703
+    },
+    {
+      "task": "build_plan",
+      "attempt": 2,
+      "valid": true,
+      "finish_reason": "stop",
+      "prompt": 22982,
+      "completion": 2821,
+      "chars": 7408,
+      "input_digest": "4e6e7b4615f141c4adde677ba490c0678136bce3de4f4fe187d98b06bf24c830",
+      "domain": "training",
+      "method": "training_plan",
+      "proposal": "001-optimizer-1"
+    },
+    {
+      "task": "build_plan",
+      "attempt": 1,
+      "valid": true,
+      "finish_reason": "stop",
+      "prompt": 21460,
+      "completion": 13425,
+      "chars": 11381,
+      "input_digest": "27edc644cce8830e1992d7a0b86fb0bfdfe14c89c57d06108f0c88d25872a41b",
+      "domain": "model",
+      "method": "model_plan",
+      "proposal": "001-architecture-1"
+    },
+    {
+      "task": "build_plan",
+      "attempt": 1,
+      "valid": true,
+      "finish_reason": "stop",
+      "prompt": 21443,
+      "completion": 10662,
+      "chars": 9553,
+      "input_digest": "f044b4f912388ca030adacb001de7adb2c6829039a3a717a264ed83526a17fce",
+      "domain": "training",
+      "method": "training_plan",
+      "proposal": "001-reward-1"
+    },
+    {
+      "task": "build_plan",
+      "attempt": 1,
+      "valid": true,
+      "finish_reason": "stop",
+      "prompt": 40086,
+      "completion": 2878,
+      "chars": 3932,
+      "input_digest": "46a281b08095bdb570d5cbf129313a8502ba1fc3755251537476b184dfe8b594",
+      "domain": "training",
+      "method": "training_plan",
+      "proposal": "001-reward-1"
+    },
+    {
+      "task": "build_plan",
+      "attempt": 1,
+      "valid": true,
+      "finish_reason": "stop",
+      "prompt": 38442,
+      "completion": 13312,
+      "chars": 9271,
+      "input_digest": "c4ad87057b6197fb6adb38cc60600d9643e4255843a4fbdc5d59666033dd4055",
+      "domain": "training",
+      "method": "training_plan",
+      "proposal": "002-optimizer-1"
+    },
+    {
+      "task": "build_plan",
+      "attempt": 1,
+      "valid": true,
+      "finish_reason": "stop",
+      "prompt": 37921,
+      "completion": 7460,
+      "chars": 9482,
+      "input_digest": "ffe1df088abcf54fbffa488b786a15fad1a545d669dfe1cc523d42171563be1a",
+      "domain": "model",
+      "method": "model_plan",
+      "proposal": "002-architecture-1"
+    },
+    {
+      "task": "build_plan",
+      "attempt": 1,
+      "valid": false,
+      "finish_reason": "stop",
+      "prompt": 38112,
+      "completion": 7805,
+      "chars": 8626,
+      "input_digest": "32d538651ea7ab3ef0d06f33d6f8d8efede9ec23a25baa9be04dbf920a01832b",
+      "domain": "training",
+      "method": "training_plan",
+      "proposal": "002-reward-1",
+      "schema_error_type": "observation_contract",
+      "schema_location": "result"
+    },
+    {
+      "task": "build_plan",
+      "attempt": 2,
+      "valid": true,
+      "finish_reason": "stop",
+      "prompt": 40087,
+      "completion": 2044,
+      "chars": 8815,
+      "input_digest": "32d538651ea7ab3ef0d06f33d6f8d8efede9ec23a25baa9be04dbf920a01832b",
+      "domain": "training",
+      "method": "training_plan",
+      "proposal": "002-reward-1"
+    },
+    {
+      "task": "build_plan",
+      "attempt": 1,
+      "valid": true,
+      "finish_reason": "stop",
+      "prompt": 50101,
+      "completion": 3719,
+      "chars": 4579,
+      "input_digest": "4a5c1595b8d5f2ce14163a7ace45d2d144efdae3215e352a781c0688c85b3553",
+      "domain": "training",
+      "method": "training_plan",
+      "proposal": "002-reward-1"
+    }
+  ],
+  "format_errors": [
+    {
+      "task": "build_plan",
+      "schema_error_type": "json_invalid",
+      "schema_location": "result",
+      "finish_reason": "length"
+    },
+    {
+      "task": "build_plan",
+      "schema_error_type": "observation_contract",
+      "schema_location": "result",
+      "finish_reason": "stop"
+    }
+  ],
+  "routed": {
+    "sers:planner:001:probe:001-optimizer-1": {
+      "kind": "probe",
+      "planner": "training_plan",
+      "proposal_id": "001-optimizer-1",
+      "role": "optimizer"
+    },
+    "sers:planner:001:probe:001-architecture-1": {
+      "kind": "probe",
+      "planner": "model_plan",
+      "proposal_id": "001-architecture-1",
+      "role": "architecture"
+    },
+    "sers:planner:001:probe:001-reward-1": {
+      "kind": "probe",
+      "planner": "training_plan",
+      "proposal_id": "001-reward-1",
+      "role": "reward"
+    },
+    "sers:planner:001:formal:001-reward-1": {
+      "kind": "formal",
+      "planner": "training_plan",
+      "proposal_id": "001-reward-1",
+      "role": "reward"
+    },
+    "sers:planner:002:probe:002-optimizer-1": {
+      "kind": "probe",
+      "planner": "training_plan",
+      "proposal_id": "002-optimizer-1",
+      "role": "optimizer"
+    },
+    "sers:planner:002:probe:002-architecture-1": {
+      "kind": "probe",
+      "planner": "model_plan",
+      "proposal_id": "002-architecture-1",
+      "role": "architecture"
+    },
+    "sers:planner:002:probe:002-reward-1": {
+      "kind": "probe",
+      "planner": "training_plan",
+      "proposal_id": "002-reward-1",
+      "role": "reward"
+    },
+    "sers:planner:002:formal:002-reward-1": {
+      "kind": "formal",
+      "planner": "training_plan",
+      "proposal_id": "002-reward-1",
+      "role": "reward"
+    }
+  },
+  "plan_methods": {
+    "step:probe-001-0:plan:build_plan": {
+      "harnesses": {
+        "build_plan.sers_specialist_plan": "direct_llm"
+      },
+      "id": "sers_specialist_plan",
+      "version": "1+source.10"
+    },
+    "step:probe-001-1:plan:build_plan": {
+      "harnesses": {
+        "build_plan.sers_specialist_plan": "direct_llm"
+      },
+      "id": "sers_specialist_plan",
+      "version": "1+source.10"
+    },
+    "step:probe-001-2:plan:build_plan": {
+      "harnesses": {
+        "build_plan.sers_specialist_plan": "direct_llm"
+      },
+      "id": "sers_specialist_plan",
+      "version": "1+source.10"
+    },
+    "step:001:build_plan": {
+      "harnesses": {
+        "build_plan.sers_specialist_plan": "direct_llm"
+      },
+      "id": "sers_specialist_plan",
+      "version": "1+source.10"
+    },
+    "step:probe-002-0:plan:build_plan": {
+      "harnesses": {
+        "build_plan.sers_specialist_plan": "direct_llm"
+      },
+      "id": "sers_specialist_plan",
+      "version": "1+source.10"
+    },
+    "step:probe-002-1:plan:build_plan": {
+      "harnesses": {
+        "build_plan.sers_specialist_plan": "direct_llm"
+      },
+      "id": "sers_specialist_plan",
+      "version": "1+source.10"
+    },
+    "step:probe-002-2:plan:build_plan": {
+      "harnesses": {
+        "build_plan.sers_specialist_plan": "direct_llm"
+      },
+      "id": "sers_specialist_plan",
+      "version": "1+source.10"
+    },
+    "step:002:build_plan": {
+      "harnesses": {
+        "build_plan.sers_specialist_plan": "direct_llm"
+      },
+      "id": "sers_specialist_plan",
+      "version": "1+source.10"
+    }
+  },
+  "champion": "baseline",
+  "budget": {
+    "calls": 526,
+    "tokens": 18951884,
+    "unknown_cost_calls": 431
+  }
+}

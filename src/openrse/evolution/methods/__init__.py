@@ -30,6 +30,19 @@ ReflectiveMemoryDistiller = ReflectiveSummaryDistiller
 
 
 def register_methods(registry: MethodRegistry) -> None:
+    from .sers import JournalUpdater, JournalPoolPolicy, validate_pool
+    from .self_evolverec import PairArchive, PairSearchPolicy, validate_input, validate_pairs
+    registry.register_policy("sers_journal_pool", JournalPoolPolicy, validator=validate_pool,
+                             description="Carry full nominations and settle one active slot before reflection.")
+    registry.register("apply_update", "sers_journal", JournalUpdater, capability="program",
+                      description="Archive proxy scores, promotion reasons and formal results.")
+    registry.register("apply_update", "self_evolverec_pair_archive", PairArchive, version="3",
+                      capability="program", validator=validate_input,
+                      description="Publish the model and tool pair and its cross-round trace.")
+    registry.register_policy("self_evolverec_pairs", PairSearchPolicy, version="3",
+                             validator=validate_pairs,
+                             description="Select from archived pairs while settling the champion greedily.")
+
     registry.set_combiner("select_evidence", combine_evidence)
     registry.set_combiner("distill_experience", combine_experience)
     registry.set_combiner("apply_update", combine_updates)

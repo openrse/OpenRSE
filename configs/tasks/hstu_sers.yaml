@@ -1,0 +1,67 @@
+# Wang et al., RecSys 2026, arXiv:2602.10226v3. Beauty offline adaptation; one formal slot.
+prepare_root: ../..
+run_root: ../../runs
+proposal_count: 3
+probe_selection: implementation
+scenario:
+  task_id: hstu-sers
+  adapter: hstu
+  repository: ../../tasks/hstu/source
+  task_manifest: ../../tasks/hstu/task.json
+  source_mode: source
+  goal: Improve the configured full-catalog Beauty validation metric through optimizer, architecture and reward specialists informed by the experiment journal.
+  metric: ndcg_at_10
+  direction: max
+  protocol_id: autorse-public-v2-hstu-full
+  seed: 2024
+  command_timeout: 43200
+  probe_execution:
+    max_epochs: 1
+    training_user_limit: 2048
+  constraints:
+    - Keep the formal Beauty evaluator, validation population and seed fixed.
+    - Keep the model compatible with HSTU checkpoint loading, query and score_hidden.
+    - Screen on held-out training events. Reserve formal validation for promoted implementations.
+search_policy: sers_journal_pool
+method_configs:
+  sers_journal_ranking:
+    optimizer: {metric: inner_validation_nll, direction: min}
+    architecture: {metric: inner_validation_nll, direction: min}
+    reward: null  # Use scenario.metric and scenario.direction on the training holdout.
+  sers_inner_screen:
+    model_factory: model:HSTUModel
+    pad_batch: common:padded_batch
+    evaluation_users: 256
+methods:
+  resolve_scope: constrained
+  retrieve_knowledge: [task_diagnostics, historical_experience]
+  generate_proposals: sers_specialists
+  select_proposal: sers_journal_ranking
+  build_plan: sers_specialist_plan
+  implement_and_check: intent_verification
+  run_training: mechanism_verification
+  evaluate: sers_inner_screen
+  analyze_result: sers_screen_analysis
+  select_evidence: [result_feedback, process_feedback]
+  distill_experience: facts_only
+  apply_update: [context_memory, sers_journal]
+harnesses:
+  retrieve_knowledge.task_diagnostics: mini_swe
+  generate_proposals.sers_specialists: direct_llm
+  select_proposal.sers_journal_ranking: direct_llm
+  build_plan.sers_specialist_plan: direct_llm
+  analyze_repository.default: mini_swe
+  implement_and_check.intent_verification: mini_swe
+  run_training.mechanism_verification: mini_swe
+  analyze_result.sers_screen_analysis: direct_llm
+acceptance:
+  assigned: [sers_specialist_plan, sers_specialists, sers_journal_ranking, sers_inner_screen, sers_screen_analysis, sers_journal]
+model:
+  backend: litellm
+  model_name: openai/deepseek-v4.1-flash
+  temperature: null
+  max_tokens: 16384
+  timeout_seconds: 180
+budget:
+  max_rounds: 2
+  wall_time_seconds: 172800

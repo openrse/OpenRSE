@@ -1,0 +1,122 @@
+{
+  "核查日期": "2026-12-05",
+  "结论": "两篇均有真实运行证据。SERS 规划器未对齐，部分检查未完成。Self-EvolveRec 两项检查独立补验通过。主干缺少指南指定的验证脚本。",
+  "main": "84a758a8523c07a41d3746e5604725181ff7784d",
+  "guide_blob": "b784da03a6862fa0abf3c7668ecc3053e173c3c5",
+  "guide_url": "https://github.com/openrse/OpenRSE/blob/84a758a8523c07a41d3746e5604725181ff7784d/PAPER_METHOD_GUIDELINES.md",
+  "checks": {
+    "pytest": "47 passed in 7.35s",
+    "verify": "scripts/verify.py missing (exit 2)",
+    "reflection_fault_injection": "Verified by task {'hstu-self-evolverec': 24, 'hstu-sers': 6}",
+    "fault_injection_scope": "独立预检，仅模拟 distill_experience 超时，未加入仓库测试。",
+    "successful_offline_invocations": {
+      "self_evolverec_diagnostic_evaluation/direct_llm": 18,
+      "self_evolverec_sim/direct_llm": 18,
+      "self_evolverec_diag/direct_llm": 18,
+      "self_evolverec_retrieval/direct_llm": 12,
+      "self_evolverec_proposal/direct_llm": 12,
+      "self_evolverec_diagnostic_evaluation/mini_swe": 18,
+      "self_evolverec_sim/mini_swe": 18,
+      "self_evolverec_diag/mini_swe": 18,
+      "self_evolverec_retrieval/mini_swe": 12,
+      "self_evolverec_proposal/mini_swe": 12,
+      "sers_specialists/direct_llm": 30,
+      "sers_journal_ranking/direct_llm": 21,
+      "sers_screen_analysis/direct_llm": 2,
+      "sers_specialists/mini_swe": 2,
+      "sers_journal_ranking/mini_swe": 2,
+      "sers_screen_analysis/mini_swe": 2
+    },
+    "registry_comparison": "原有 32 条 atomic、7 条 alias、3 条 composite 注册的版本、类型、状态、能力及预算组保持一致。这个统计口径与指南基础实例数不同。",
+    "wheel_sha256": "f202c3e9f3765c3a5906d48ac2c61a30c1d36ecde9945533d3cfa52cb9233c1a",
+    "wheel_scope": "空目标目录安装 wheel，依赖复用现有环境。公开 doctor 显式指定任务 Python。",
+    "plan": [
+      "actual.hstu_self_evolverec.plan",
+      "actual.hstu_sers.plan",
+      "public.hstu_beauty.plan",
+      "public.hstu_self_evolverec.plan",
+      "public.hstu_sers.plan",
+      "public.intsr_kindle.plan",
+      "public.onetrans_kuaisar.plan",
+      "public.rankmixer_criteo5m.plan",
+      "public.tiger_beauty.plan",
+      "public.wukong_movielenslatest.plan"
+    ],
+    "doctor": {
+      "actual.hstu_self_evolverec.doctor": [],
+      "actual.hstu_sers.doctor": [],
+      "public.hstu_self_evolverec.doctor": [],
+      "public.hstu_sers.doctor": []
+    }
+  },
+  "case": {
+    "hstu-sers-direct-gpu6-20261205-02": {
+      "status": "completed",
+      "ndcg_at_10": {
+        "baseline": 0.06650264234699418,
+        "exp-001": 0.06826209268825956,
+        "exp-002": 0.06530169527244852
+      },
+      "events": {
+        "failed": 2,
+        "success": 67
+      },
+      "artifacts_checked": 54,
+      "champion": "exp-001",
+      "case_audit_sha256": "d85e37d3741075d0c51756ea825b40b546e41b869249e73e8ca8ffdd6e4efa56",
+      "plan_warnings": {
+        "001": {
+          "file": "rounds/001/plan.json",
+          "field": "details.changes.method_alignment",
+          "warning": "Unresolved method-alignment mismatch: the selected proposal is an architecture change, while the supplied method_requirements label is training_plan. The plan does not relabel the architecture change as an optimizer/loss/sampling change.",
+          "sha256": "b3b5b00f7c3267c05ebeb32254bce90d0797ff331a2ed6342f13d8a1fdd5ff19"
+        },
+        "002": {
+          "file": "rounds/002/plan.json",
+          "field": "details.changes.method_alignment",
+          "warning": "This is an architecture-only change in model.py. It does not alter optimization, loss, sampling, or training controls, so the declared training_plan method alignment is not verified and remains advisory only. The existing AdamW(m.parameters()) schedule still consumes the new adapter parameters at runtime, which the frozen mechanism observation already measured on the probe checkpoint.",
+          "sha256": "1c99405abe0b954009de6160f2cdab9b7d51d889f44af16127361513e6a17f32"
+        }
+      },
+      "pool_sizes": [
+        3,
+        6
+      ],
+      "unresolved": {
+        "probe-001-0": 4,
+        "probe-001-2": 2,
+        "probe-002-0": 2,
+        "probe-002-2": 1
+      },
+      "public_and_live_max_tokens": [
+        8192,
+        16384
+      ]
+    },
+    "hstu-self-evolverec-direct-20261205-04": {
+      "status": "completed",
+      "ndcg_at_10": {
+        "baseline": 0.06650264234699418,
+        "exp-001": 0.05310377996471157,
+        "exp-002": 0.049345917608071214
+      },
+      "events": {
+        "success": 31
+      },
+      "artifacts_checked": 18,
+      "champion": "baseline",
+      "case_audit_sha256": "b4bb69ab5810567c1c7e9d722d12cee850de82de611779039a221ea2baa8e967",
+      "parent": "exp-001",
+      "new_finding": "hard_margin_by_history_length",
+      "measurement": {
+        "n": 47,
+        "value": -2.82355405675604,
+        "parent": -2.559869331882355,
+        "delta": -0.2636847248736851
+      },
+      "unresolved": 2,
+      "cpu_recheck_identical": true,
+      "control_note": "第 2 轮提案把基线的损失函数误称为父模型的损失函数。实际父模型为第 1 轮。"
+    }
+  }
+}
