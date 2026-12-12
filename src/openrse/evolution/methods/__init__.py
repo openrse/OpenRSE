@@ -10,6 +10,7 @@ from openrse.evolution.methods.evidence import (
 )
 from openrse.evolution.methods.distillation import (
     FactsOnlyDistiller,
+    MechanismFeedbackDistiller,
     ReflectiveSummaryDistiller,
     ReusableMethodsDistiller,
     combine_experience,
@@ -24,12 +25,22 @@ from openrse.evolution.methods.updates import (
     combine_updates,
 )
 
+from openrse.evolution.methods.dualevolve import DualEvolveOrchestration, validate_dualevolve_orchestration
+from openrse.evolution.methods.dualevolve_policy import (
+    DualEvolveConfig, DualEvolveSearchPolicy, POLICY_ID, validate_dualevolve_policy,
+)
+
 # Compatibility aliases name the same explicit composition or individual method.
 ResultAndProcessEvidence = DefaultEvidenceComposition
 ReflectiveMemoryDistiller = ReflectiveSummaryDistiller
 
 
 def register_methods(registry: MethodRegistry) -> None:
+    registry.register_policy(
+        POLICY_ID, DualEvolveSearchPolicy, config_type=DualEvolveConfig,
+        validator=validate_dualevolve_policy,
+        description="Settle DualEvolve's measured lineages and fixed promotion gate before reflection.",
+    )
     registry.set_combiner("select_evidence", combine_evidence)
     registry.set_combiner("distill_experience", combine_experience)
     registry.set_combiner("apply_update", combine_updates)
@@ -61,6 +72,11 @@ def register_methods(registry: MethodRegistry) -> None:
         version="2", capability="reason", budget_group="feedback",
         description="Typed extension for reusable methods with evidence and applicability validation.",
     )
+    registry.register(
+        "distill_experience", "mechanism_feedback", MechanismFeedbackDistiller,
+        capability="reason", budget_group="feedback",
+        description="Link the tested mechanism and reference design to evidence and a follow-up question.",
+    )
     registry.register_alias(
         "distill_experience", "default", "reflective_summary", version="2",
         description="Use the reflective_summary instance.",
@@ -80,6 +96,11 @@ def register_methods(registry: MethodRegistry) -> None:
     registry.register(
         "apply_update", "research_model", ResearchModelUpdater, version="2",
         description="Proposal-feature ridge training with online exploratory bootstrap and optional independent-run validation.",
+    )
+    registry.register(
+        "apply_update", "dualevolve_orchestration", DualEvolveOrchestration,
+        capability="reason", budget_group="feedback", validator=validate_dualevolve_orchestration,
+        description="Grade the settled research group and update guidance using delayed Thompson sampling.",
     )
     registry.register_alias(
         "apply_update", "default", "context_memory", version="2",

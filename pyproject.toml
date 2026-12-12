@@ -35,4 +35,5 @@ openrse = ["prompts/**/*.md", "ui/*.html", "ui/THIRD_PARTY_NOTICES.txt"]
 
 [tool.setuptools.data-files]
 "share/openrse/configs/tasks" = ["configs/tasks/*.yaml"]
+"share/openrse/configs/knowledge" = ["configs/knowledge/*.md"]
 "share/openrse/sources/papers/intsr" = ["sources/papers/intsr/*.md"]

@@ -38,7 +38,38 @@ from openrse.proposal.methods.planning import (
 from openrse.proposal.methods.knowledge import PaperRetrieval, TaskDiagnostics, HistoricalExperience, combine_knowledge
 
 
+from openrse.proposal.methods.dualevolve import DualEvolvePlanBuilder
+from openrse.proposal.methods.mechanism_space import MechSpaceConfig, MechSpaceProvider, validate_mech_space
+from openrse.proposal.methods.research_line import (
+    MechanismPlanBuilder, ResearchLineGenerator, RoleCoverageSelector, validate_research_consumer, validate_research_line,
+)
+
+
 def register_methods(registry: MethodRegistry) -> None:
+    registry.register(
+        "build_plan", "dualevolve_plan", DualEvolvePlanBuilder, capability="reason",
+        description="Reuse model planning and keep the measured probe and formal execution controls fixed.",
+    )
+    registry.register(
+        "retrieve_knowledge", "mech_space", MechSpaceProvider,
+        capability="reason", config_type=MechSpaceConfig, validator=validate_mech_space,
+        description="Generate, review and assemble the initial source mechanism catalog.",
+    )
+    registry.register(
+        "generate_proposals", "research_line", ResearchLineGenerator,
+        capability="reason", validator=validate_research_line,
+        description="Build a feasible pool of hypotheses from research roles.",
+    )
+    registry.register(
+        "select_proposal", "role_coverage", RoleCoverageSelector,
+        capability="program", validator=validate_research_consumer,
+        description="Select a feasible hypothesis by recent and overall research role coverage.",
+    )
+    registry.register(
+        "build_plan", "mechanism_plan", MechanismPlanBuilder,
+        capability="reason", validator=validate_research_consumer,
+        description="Bind a selected mechanism program to the construction reference and observations.",
+    )
     registry.register("resolve_scope", "open", OpenScopeResolver, version="1",
                       description="Open exploration while retaining every supplied task constraint.")
     registry.register("resolve_scope", "constrained", ConstrainedScopeResolver, version="1",
