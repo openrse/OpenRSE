@@ -1,0 +1,61 @@
+prepare_root: ../..
+run_root: ../../runs
+proposal_count: 1
+agent_step_limit: 30
+agent_timeout: 600
+scenario:
+  task_id: hstu-virtualmle
+  adapter: hstu
+  goal: Improve Beauty validation NDCG@10 using trial reflection and hierarchical
+    tuning memory.
+  source_mode: source
+  repository: ../../tasks/hstu/source
+  task_manifest: ../../tasks/hstu/task.json
+  metric: ndcg_at_10
+  direction: max
+  protocol_id: autorse-public-v2-hstu-full
+  command_timeout: 43200
+  constraints:
+  - Use validation evidence only; preserve data preparation and the scorer.
+  - State one primary hypothesis per trial; distinguish causal hypotheses from measurements.
+  - 'Full-data comparison: all available training users, maximum 50 epochs with the
+    original early stopping. Preserve shared resource controls; do not add a user
+    subset or optimizer-step cap.'
+  execution:
+    max_epochs: 50
+    initialization: fresh
+methods:
+  retrieve_knowledge: virtualmle_memory
+  generate_proposals: evidence_reasoning
+  select_proposal: model_estimate
+  build_plan: training_plan
+  analyze_result: effect_analysis
+  distill_experience: virtualmle_reflection
+  apply_update: virtualmle_memory
+harnesses:
+  retrieve_knowledge.virtualmle_memory: direct_llm
+  generate_proposals.evidence_reasoning: direct_llm
+  select_proposal.model_estimate: direct_llm
+  build_plan.training_plan: direct_llm
+  analyze_repository.default: mini_swe
+  implement_and_check.default: mini_swe
+  distill_experience.virtualmle_reflection: direct_llm
+model:
+  backend: litellm
+  model_name: openai/deepseek-v4.1-flash
+  temperature: null
+  max_tokens: 8192
+  timeout_seconds: 180
+budget:
+  max_rounds: 2
+  max_calls: 200
+  max_calls_per_round: 100
+  max_cost: 5
+  wall_time_seconds: 259200
+method_configs:
+  virtualmle:
+    backbone: hstu
+    context_tags:
+    - sequential_recommendation
+    short_window: 8
+    long_memory_paths: []

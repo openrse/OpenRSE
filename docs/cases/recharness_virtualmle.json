@@ -1,0 +1,416 @@
+{
+  "date": "2026-12-05",
+  "model": "openai/deepseek-v4.1-flash",
+  "matching_method_code_commit": "73f0897d8357aaef22a1dceaa66b1f96d1be982a",
+  "command": "openrse run --config configs/tasks/hstu_recharness_virtualmle_case.yaml --task-python <CUDA-python> --run-dir runs/recharness-virtualmle-case",
+  "source_protocol": "autorse-isolated-v3/hstu/seed2024/58d0d1df29e9f906eaeffa2101b625233de81b0cd5af3aacb7abe50aa6b28269/b6c7451dfb09fad589868a486ea92f5a3bd1c86bca917dcce0be40103684ff6e/execution-0f697e5776195f645c33f4d321e9245f33e21e5614a06173e7f026a733326d2f",
+  "controller_source_sha256": "0601d20b14c74b7cb8f797197cfa04df1985bc4540cd58f8d1c9690d47e0452e",
+  "method_file_sha256": {
+    "src/openrse/proposal/methods/recharness.py": "76fcbbe6f03da3b80213cd1432158e47e735182e628bff5b2cae27f380032c43",
+    "src/openrse/proposal/methods/virtualmle.py": "42a0165f34622d42cd7e926f051cf33cc4a7bf8e92b797fd87e0cc13f3ab54eb",
+    "src/openrse/evolution/methods/recharness.py": "ab5a331793ba3d2b97c36d5ce9af4c8bf5a862629647e82957ea7e83c4762dcb",
+    "src/openrse/evolution/methods/virtualmle.py": "34a88061466517cbbf7c961861ece62420ce4a8e2053dfe6cc3b2a9c934f7962"
+  },
+  "method_git_blob_sha1": {
+    "src/openrse/proposal/methods/recharness.py": "840d5dee9849ea428ac87fee2adedaddc05a3173",
+    "src/openrse/proposal/methods/virtualmle.py": "33417eff9d2d4956440c9d84cd77c54ed153ef48",
+    "src/openrse/evolution/methods/recharness.py": "07c3da5fa5da42ffac5caf9c2449e0a5df85d187",
+    "src/openrse/evolution/methods/virtualmle.py": "5162373019418f688e880c58fa1d62ae35109eaa"
+  },
+  "rounds": 2,
+  "training_population": 512,
+  "max_epochs": 1,
+  "max_optimizer_steps": 20,
+  "validation_population": "fixed full validation",
+  "records": [
+    {
+      "experiment_id": "baseline",
+      "round_id": "000",
+      "kind": "baseline",
+      "status": "success",
+      "disposition": "measured",
+      "checks_passed": true,
+      "metrics": {
+        "ndcg_at_10": 0.0005960756953776407
+      },
+      "code_version": "31bfa6016c07a6e06f57632decbd88731b92ce8369b71204e7838fc7a0746033",
+      "parent_code_version": "31bfa6016c07a6e06f57632decbd88731b92ce8369b71204e7838fc7a0746033",
+      "optimizer_steps": 2,
+      "training_user_count": 512,
+      "training_epochs": {
+        "train": 1
+      },
+      "parameter_update_observed": true,
+      "runtime": {
+        "python_version": "3.11.18",
+        "torch": "2.6.0+cu124",
+        "cuda": "12.4",
+        "device": "NVIDIA GeForce RTX 4060 Laptop GPU"
+      },
+      "result_sha256": "426a5dc2ff93e6bfc4aeaacb89069379e454e120fd9ab4e36d60c8e33f3d152e",
+      "training_receipt_sha256": "69678658621740719de4f1aa6eb9c00db6e119df97a8de6670348b0e46570750"
+    },
+    {
+      "experiment_id": "rh-001-optimization",
+      "round_id": "001",
+      "kind": "formal",
+      "status": "success",
+      "disposition": "measured",
+      "checks_passed": true,
+      "metrics": {
+        "ndcg_at_10": 0.0006865609226731721
+      },
+      "code_version": "7feffcb2f70f07e9eb8fbed0332ab2c475a92514ad86405a34c34f38002bec43",
+      "parent_code_version": "31bfa6016c07a6e06f57632decbd88731b92ce8369b71204e7838fc7a0746033",
+      "optimizer_steps": 2,
+      "training_user_count": 512,
+      "training_epochs": {
+        "train": 1
+      },
+      "parameter_update_observed": true,
+      "runtime": {
+        "python_version": "3.11.18",
+        "torch": "2.6.0+cu124",
+        "cuda": "12.4",
+        "device": "NVIDIA GeForce RTX 4060 Laptop GPU"
+      },
+      "result_sha256": "c7ea4a9a395a00047dd85507e4e17cd4b71d41306a700d87194305583a857ba3",
+      "training_receipt_sha256": "a8030a6679df82e3875f9144805d70a5c4121bd3be04113e4c9b8686b550bbec"
+    },
+    {
+      "experiment_id": "rh-001-regularization",
+      "round_id": "001",
+      "kind": "formal",
+      "status": "success",
+      "disposition": "measured",
+      "checks_passed": true,
+      "metrics": {
+        "ndcg_at_10": 0.0007493018792694982
+      },
+      "code_version": "42b0d52332bdd7a68ebbf48806cb70e1ca103043d6df6deaa2cdf415df84fc98",
+      "parent_code_version": "31bfa6016c07a6e06f57632decbd88731b92ce8369b71204e7838fc7a0746033",
+      "optimizer_steps": 2,
+      "training_user_count": 512,
+      "training_epochs": {
+        "train": 1
+      },
+      "parameter_update_observed": true,
+      "runtime": {
+        "python_version": "3.11.18",
+        "torch": "2.6.0+cu124",
+        "cuda": "12.4",
+        "device": "NVIDIA GeForce RTX 4060 Laptop GPU"
+      },
+      "result_sha256": "712d3cf850939e2bc8deec05dae6f29a57ea0c6315e5e11ad505646388c68330",
+      "training_receipt_sha256": "eeec9ff2d079a993156348fa703274b89151a2e76fae10963efedbdb74005ebb"
+    },
+    {
+      "experiment_id": "rh-002-optimization",
+      "round_id": "002",
+      "kind": "formal",
+      "status": "success",
+      "disposition": "measured",
+      "checks_passed": true,
+      "metrics": {
+        "ndcg_at_10": 0.0006311517431254617
+      },
+      "code_version": "b3cf380fa22530e302476b118b08d8b268fc6cccf764a90a9f993e5f7690c953",
+      "parent_code_version": "42b0d52332bdd7a68ebbf48806cb70e1ca103043d6df6deaa2cdf415df84fc98",
+      "optimizer_steps": 2,
+      "training_user_count": 512,
+      "training_epochs": {
+        "train": 1
+      },
+      "parameter_update_observed": true,
+      "runtime": {
+        "python_version": "3.11.18",
+        "torch": "2.6.0+cu124",
+        "cuda": "12.4",
+        "device": "NVIDIA GeForce RTX 4060 Laptop GPU"
+      },
+      "result_sha256": "ec40bd86b4569dfc2299c75ff1588d3c9ea984e0eb0abe8bdc304d9dbc1e5fba",
+      "training_receipt_sha256": "43d9b7d256f18ee31876b2c014a3b4d2faeda644f1cc3279d967ff9e87a36e75"
+    },
+    {
+      "experiment_id": "rh-002-regularization",
+      "round_id": "002",
+      "kind": "formal",
+      "status": "success",
+      "disposition": "measured",
+      "checks_passed": true,
+      "metrics": {
+        "ndcg_at_10": 0.0006526274626879601
+      },
+      "code_version": "5ce80a46def70a030b9b79cca7dd9d188443e98754f8363fb131fb7cae7e951f",
+      "parent_code_version": "42b0d52332bdd7a68ebbf48806cb70e1ca103043d6df6deaa2cdf415df84fc98",
+      "optimizer_steps": 2,
+      "training_user_count": 512,
+      "training_epochs": {
+        "train": 1
+      },
+      "parameter_update_observed": true,
+      "runtime": {
+        "python_version": "3.11.18",
+        "torch": "2.6.0+cu124",
+        "cuda": "12.4",
+        "device": "NVIDIA GeForce RTX 4060 Laptop GPU"
+      },
+      "result_sha256": "af07b02ccd56cb45ecb8150827db67cefffd44eba934c03e6afa4c893b69aedf",
+      "training_receipt_sha256": "53c4ee705a71c62949b47f6142457b193d7a07c08ab2daccd3692ff72e0f87b7"
+    }
+  ],
+  "groups": [
+    {
+      "round_id": "001",
+      "routing": {
+        "arms": [
+          "optimization",
+          "regularization"
+        ],
+        "jump_open": false,
+        "parent": "baseline",
+        "parent_code": "31bfa6016c07a6e06f57632decbd88731b92ce8369b71204e7838fc7a0746033",
+        "retuning": false,
+        "samples": {
+          "optimization": 0.534575398956002,
+          "regularization": 0.4601898885056236
+        }
+      },
+      "parent_id": "baseline",
+      "selected": "rh-001-regularization",
+      "trials": [
+        {
+          "experiment_id": "rh-001-optimization",
+          "routing": {
+            "arm_id": "optimization",
+            "jump": false
+          },
+          "hypothesis": "Under the frozen fresh 1-epoch/512-training-user/<=20-step formal execution, the baseline receives very few AdamW updates (observed: 2 optimizer steps) at a constant lr=1e-3, leaving the ranker near chance. Replacing the constant AdamW learning rate with a warmup-free, step-level linear-decay schedule starting at a higher peak lr=2e-3 and decaying toward 1e-4 over the available epoch batches will make more progress per early update while reducing late-step noise, improving formal validation NDCG@10 over 0.000596 at the same data, scorer, seed, and execution controls.",
+          "action": {},
+          "execution": {
+            "entrypoint": "train.py",
+            "initialization": "fresh",
+            "max_epochs": 1,
+            "max_evaluation_users": null,
+            "max_optimizer_steps": 20,
+            "parameters": {},
+            "timeout_seconds": null,
+            "training_user_limit": 512
+          },
+          "metrics": {
+            "ndcg_at_10": 0.0006865609226731721
+          }
+        },
+        {
+          "experiment_id": "rh-001-regularization",
+          "routing": {
+            "arm_id": "regularization",
+            "jump": false
+          },
+          "hypothesis": "The parent uses a constant dropout of 0.5 for a fresh-initialized HSTU that receives only two AdamW updates under the frozen 512-user / 1-epoch / 20-step budget. Constant high dropout is likely excessive early in training and adds avoidable stochastic gradient noise at this scale. Reducing effective dropout only during early optimization, then returning to the original 0.5, should improve validation NDCG@10 by allowing more signal through the first updates while preserving the original longer-horizon regularization.",
+          "action": {},
+          "execution": {
+            "entrypoint": "train.py",
+            "initialization": "fresh",
+            "max_epochs": 1,
+            "max_evaluation_users": null,
+            "max_optimizer_steps": 20,
+            "parameters": {},
+            "timeout_seconds": null,
+            "training_user_limit": 512
+          },
+          "metrics": {
+            "ndcg_at_10": 0.0007493018792694982
+          }
+        }
+      ]
+    },
+    {
+      "round_id": "002",
+      "routing": {
+        "arms": [
+          "regularization",
+          "optimization"
+        ],
+        "jump_open": false,
+        "parent": "rh-001-regularization",
+        "parent_code": "42b0d52332bdd7a68ebbf48806cb70e1ca103043d6df6deaa2cdf415df84fc98",
+        "retuning": false,
+        "samples": {
+          "optimization": 0.05991418701600192,
+          "regularization": 0.5327454154637637
+        }
+      },
+      "parent_id": "rh-001-regularization",
+      "selected": "rh-002-regularization",
+      "trials": [
+        {
+          "experiment_id": "rh-002-regularization",
+          "routing": {
+            "arm_id": "regularization",
+            "jump": false
+          },
+          "hypothesis": "The champion's early-dropout schedule is exercised only as constant dropout 0.2 under max_epochs=1 and improved formal validation NDCG@10 from 0.0005960756953776407 to 0.0007493018792694982. Because the fresh HSTU receives only two AdamW updates, 0.2 dropout may still inject avoidable gradient noise. Lowering the early schedule start to 0.1, with the same ramp back to 0.5, should allow more signal through those two updates and improve validation NDCG@10 over 0.0007493018792694982 under the same data, scorer, seed, and execution controls.",
+          "action": {},
+          "execution": {
+            "entrypoint": "train.py",
+            "initialization": "fresh",
+            "max_epochs": 1,
+            "max_evaluation_users": null,
+            "max_optimizer_steps": 20,
+            "parameters": {},
+            "timeout_seconds": null,
+            "training_user_limit": 512
+          },
+          "metrics": {
+            "ndcg_at_10": 0.0006526274626879601
+          }
+        },
+        {
+          "experiment_id": "rh-002-optimization",
+          "routing": {
+            "arm_id": "optimization",
+            "jump": false
+          },
+          "hypothesis": "Under the frozen fresh 512-user/1-epoch budget, the champion receives only two AdamW updates at a constant lr=1e-3 with dropout 0.2. The first update likely needs a larger step to move the fresh ranker, while the second update at the same constant lr can add noise after that step. Replacing the constant AdamW learning rate with a warmup-free, step-level linear decay from peak lr=2e-3 to 1e-4 over the actual scheduled optimizer steps will improve formal validation NDCG@10 over the champion 0.0007493018792694982 while preserving the champion's dropout schedule, data, scorer, seed, and execution controls.",
+          "action": {},
+          "execution": {
+            "entrypoint": "train.py",
+            "initialization": "fresh",
+            "max_epochs": 1,
+            "max_evaluation_users": null,
+            "max_optimizer_steps": 20,
+            "parameters": {},
+            "timeout_seconds": null,
+            "training_user_limit": 512
+          },
+          "metrics": {
+            "ndcg_at_10": 0.0006311517431254617
+          }
+        }
+      ]
+    }
+  ],
+  "configuration_note": "Published case profile clarifies short-training prose; effective typed execution controls match the recorded run.",
+  "framework_summary_selected_candidates": {
+    "evaluated": 2,
+    "failed": 0,
+    "planned": 2,
+    "recorded": 2,
+    "succeeded": 2
+  },
+  "actual_group_formal_candidates": 4,
+  "step_status_counts": {
+    "running": 43,
+    "success": 43
+  },
+  "agent_submission_rejections_recovered": 1,
+  "api_usage": {
+    "calls": 213,
+    "known_cost": 0.0022141209,
+    "tokens": 6322082,
+    "unknown_cost_calls": 167
+  },
+  "memory_consumption": [
+    {
+      "round_id": "001",
+      "retrieved_trials": 0,
+      "generation_received_trials": 0,
+      "retrieval_input_sha256": "532c417aa92150220130b578d3f7f032bdf729d6d22eb12863e9279607efed84",
+      "generation_input_sha256": "f1755f9231da08230d39a1725e02b90f53d1b63643a1423ab2dd4e7f1a1fe27f"
+    },
+    {
+      "round_id": "002",
+      "retrieved_trials": 1,
+      "generation_received_trials": 1,
+      "retrieval_input_sha256": "c296b090405272b4d2ef38ce5c927a1ecba27c552668adef772cb623c48e4a9d",
+      "generation_input_sha256": "fd2ee419bef6857ffe02922a9e37aa98c83835957efedbf5fbbbc0e112459fbe"
+    }
+  ],
+  "posterior": {
+    "optimization": [
+      1.0,
+      3.0
+    ],
+    "regularization": [
+      2.0,
+      2.0
+    ]
+  },
+  "processed_groups": [
+    "001",
+    "002"
+  ],
+  "trajectory_experiments": [
+    "rh-001-regularization",
+    "rh-002-regularization"
+  ],
+  "cognition_summary": {
+    "format_version": 1,
+    "source_task": "hstu-recharness-virtualmle-case",
+    "source_protocol": "autorse-isolated-v3/hstu/seed2024/58d0d1df29e9f906eaeffa2101b625233de81b0cd5af3aacb7abe50aa6b28269/b6c7451dfb09fad589868a486ea92f5a3bd1c86bca917dcce0be40103684ff6e/execution-0f697e5776195f645c33f4d321e9245f33e21e5614a06173e7f026a733326d2f",
+    "backbone": "hstu",
+    "rules": [
+      {
+        "statement": "For a fresh-initialized sequential recommender trained under an extremely short frozen budget (1 epoch, 512 users, only a few optimizer steps), an epoch-0 dropout start of 0.2 is a more promising early-regularization control than constant 0.5; it was directionally associated with higher formal validation NDCG@10 in one pinned run. Treat this as a replication hypothesis, not a promotion decision.",
+        "conditions": [
+          "sequential_recommendation"
+        ],
+        "counterexample": "Do not generalize this to longer/full-data training or other datasets: the single run had no seed-variance estimate, the intended ramp back to 0.5 was never exercised, and the absolute gain was small.",
+        "evidence": [
+          "execution_plan:rh-001-regularization",
+          "result:rh-001-regularization"
+        ]
+      },
+      {
+        "statement": "When testing early-dropout schedules for an HSTU-style sequential recommender under the same frozen single-epoch budget, lowering the epoch-0 start from 0.2 to 0.1 did not improve formal validation NDCG@10 versus the 0.2 champion; avoid further lowering without replication.",
+        "conditions": [
+          "sequential_recommendation"
+        ],
+        "counterexample": "This comparison used a single seed and only two optimizer steps, so the observed loss may be run-to-run noise; a longer schedule could behave differently.",
+        "evidence": [
+          "execution_plan:rh-002-regularization",
+          "result:rh-002-regularization",
+          "result:rh-001-regularization"
+        ]
+      },
+      {
+        "statement": "With max_epochs=1 and only two optimizer steps, an epoch-dependent dropout schedule is exercised only at epoch 0; do not claim ramp-back or longer-horizon regularization effects from such a run. Validate the full schedule with multi-epoch or full-data comparison before drawing causal conclusions.",
+        "conditions": [
+          "sequential_recommendation"
+        ],
+        "counterexample": "If execution allowed multiple epochs or full-data early stopping, the ramp to the original dropout and later-epoch behavior would be observable and could change the ranking.",
+        "evidence": [
+          "execution_plan:rh-001-regularization",
+          "result:rh-001-regularization",
+          "execution_plan:rh-002-regularization",
+          "result:rh-002-regularization"
+        ]
+      },
+      {
+        "statement": "For source-level regularization edits in sequential recommendation, require repeated fresh-seed runs or a longer/full-data comparison before promotion; a single formal validation gain or loss is inconclusive without variance estimates.",
+        "conditions": [
+          "sequential_recommendation"
+        ],
+        "counterexample": "This does not mean the edit is invalid—only that one pinned execution cannot separate a real effect from stochasticity or test the longer-horizon claim.",
+        "evidence": [
+          "result:rh-001-regularization",
+          "result:rh-002-regularization"
+        ]
+      }
+    ]
+  },
+  "cognition_sha256": "91aeb23a319adc805ae52fb62acbc0b229e5d50208a0888626447f5442e46a4a",
+  "champion": {
+    "experiment_id": "rh-001-regularization",
+    "metrics": {
+      "ndcg_at_10": 0.0007493018792694982
+    }
+  },
+  "stop_reason": "max_rounds",
+  "limitations": [
+    "Short mechanism case, not full-budget paper scores.",
+    "Delayed structural acceptance is covered offline; default training directions do not enable jumps.",
+    "Provider cost not fully reported; unknown-cost calls are retained."
+  ]
+}

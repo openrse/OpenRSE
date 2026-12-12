@@ -30,6 +30,18 @@ ReflectiveMemoryDistiller = ReflectiveSummaryDistiller
 
 
 def register_methods(registry: MethodRegistry) -> None:
+    from .recharness import GroupEvidence
+    from .virtualmle import ReflectionDistiller, MemoryUpdater
+    from openrse.proposal.methods.virtualmle import VirtualMLEConfig, validate_memory_consumer
+    registry.register("select_evidence", "recharness_group_feedback", GroupEvidence, capability="program",
+        description="Outcome and process evidence for every measured group member.")
+    registry.register("distill_experience", "virtualmle_reflection", ReflectionDistiller,
+        capability="reason", budget_group="feedback", config_type=VirtualMLEConfig,
+        config_key="virtualmle", validator=validate_memory_consumer,
+        description="Grounded per-trial reflection and end-of-session cognition.")
+    registry.register("apply_update", "virtualmle_memory", MemoryUpdater, capability="program",
+        version="2", config_type=VirtualMLEConfig, config_key="virtualmle", validator=validate_memory_consumer,
+        description="Publish attributed short memory and conditional long memory idempotently.")
     registry.set_combiner("select_evidence", combine_evidence)
     registry.set_combiner("distill_experience", combine_experience)
     registry.set_combiner("apply_update", combine_updates)

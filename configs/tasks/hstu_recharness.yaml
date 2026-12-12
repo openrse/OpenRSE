@@ -1,0 +1,71 @@
+prepare_root: ../..
+run_root: ../../runs
+proposal_count: 2
+agent_step_limit: 30
+agent_timeout: 600
+scenario:
+  task_id: hstu-recharness
+  adapter: hstu
+  goal: Improve Beauty validation NDCG@10 through Thompson-routed, arm-conditioned
+    source edits.
+  source_mode: source
+  repository: ../../tasks/hstu/source
+  task_manifest: ../../tasks/hstu/task.json
+  metric: ndcg_at_10
+  direction: max
+  protocol_id: autorse-public-v2-hstu-full
+  command_timeout: 43200
+  constraints:
+  - Use validation evidence only; preserve data preparation and the scorer.
+  - Keep candidate trials within the same frozen training and evaluation budget.
+  - 'Full-data comparison: all available training users, maximum 50 epochs with the
+    original early stopping. Preserve shared resource controls; do not add a user
+    subset or optimizer-step cap.'
+  execution:
+    max_epochs: 50
+    initialization: fresh
+methods:
+  retrieve_knowledge:
+  - task_diagnostics
+  - historical_experience
+  generate_proposals: recharness_routed
+  select_proposal: recharness_group
+  build_plan: training_plan
+  analyze_result: effect_analysis
+  select_evidence: recharness_group_feedback
+  distill_experience: reflective_summary
+  apply_update: context_memory
+harnesses:
+  retrieve_knowledge.task_diagnostics: direct_llm
+  generate_proposals.recharness_routed: direct_llm
+  build_plan.training_plan: direct_llm
+  analyze_repository.default: mini_swe
+  implement_and_check.default: mini_swe
+  distill_experience.reflective_summary: direct_llm
+  select_proposal.recharness_group: direct_llm
+model:
+  backend: litellm
+  model_name: openai/deepseek-v4.1-flash
+  temperature: null
+  max_tokens: 8192
+  timeout_seconds: 180
+budget:
+  max_rounds: 2
+  max_calls: 240
+  max_calls_per_round: 120
+  max_cost: 5
+  wall_time_seconds: 259200
+method_configs:
+  recharness:
+    arms:
+    - arm_id: optimization
+      instruction: Improve the optimizer or learning-rate schedule without changing model structure.
+    - arm_id: regularization
+      instruction: Improve training regularization without changing model structure.
+    - arm_id: objective
+      instruction: Improve the training objective while preserving model structure, data preparation and the fixed evaluator.
+    stagnation_window: 2
+    stagnation_threshold: 0
+    retune_rounds: 1
+    jump_margin: 1.0e-05
+search_policy: recharness
