@@ -30,6 +30,12 @@ ReflectiveMemoryDistiller = ReflectiveSummaryDistiller
 
 
 def register_methods(registry: MethodRegistry) -> None:
+    from openrse.evolution.methods.evorec import (
+        DISTILL_CONFIG, UPDATE_CONFIG, EvoRecDistillConfig, EvoRecLibraryConfig,
+        EvoRecPeriodicSkills, EvoRecSearchConfig, EvoRecSearchPolicy, EvoRecSkillLibrary,
+        validate_skill_distillation,
+    )
+
     registry.set_combiner("select_evidence", combine_evidence)
     registry.set_combiner("distill_experience", combine_experience)
     registry.set_combiner("apply_update", combine_updates)
@@ -84,4 +90,19 @@ def register_methods(registry: MethodRegistry) -> None:
     registry.register_alias(
         "apply_update", "default", "context_memory", version="2",
         description="Use the context_memory instance.",
+    )
+    registry.register(
+        "distill_experience", "evorec_periodic_skills", EvoRecPeriodicSkills,
+        capability="reason", budget_group="feedback",
+        config_type=EvoRecDistillConfig, config_key=DISTILL_CONFIG, validator=validate_skill_distillation,
+        description="Distill evidence-linked skill patches from a verdict-balanced trajectory window.",
+    )
+    registry.register(
+        "apply_update", "evorec_skill_library", EvoRecSkillLibrary, capability="program",
+        config_type=EvoRecLibraryConfig, config_key=UPDATE_CONFIG,
+        description="Update the versioned skill library and apply ordinary context-memory updates.",
+    )
+    registry.register_policy(
+        "evorec_plateau", EvoRecSearchPolicy, config_type=EvoRecSearchConfig,
+        description="Promote greedily and stop after a configured number of rounds without improvement.",
     )
