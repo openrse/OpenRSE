@@ -36,7 +36,7 @@ flowchart TB
 
 扩展方法在所属模块的 `methods/__init__.py` 注册：`MethodRegistry.register()` 可声明执行能力 `capability`、反馈预算组 `budget_group`、参数类型 `config_type/config_key` 和组合校验 `validator`。声明 `reason` 的推理方法可选 `direct_llm` 或 `mini_swe`；独立参数放入 YAML 的 `method_configs`，启动时校验。
 
-搜索策略通过 `register_policy()` 注册，由 `search_policy` 选择，控制研究父模型、候选数、附加约束、子实验许可、结果结算和停止条件。默认 `default/greedy` 保留原有单父模型研究，在 LLM 经验整理之前结算冠军；扩展策略应将恢复所需状态写入 `RunStore`。方法使用 adapter 的 `source_layout()`、`editable_files()` 获取任务允许修改的源码范围。三个模块、13 步、28 个研究实例和六份任务配置保持原有分工；本轮提供扩展接口，未合入论文 PR 的方法实现。
+搜索策略通过 `register_policy()` 注册，由 `search_policy` 选择，控制研究父模型、候选数、附加约束、子实验许可、结果结算和停止条件。默认 `default/greedy` 保留原有单父模型研究，在 LLM 经验整理之前结算冠军；扩展策略应将恢复所需状态写入 `RunStore`。方法使用 adapter 的 `source_layout()`、`editable_files()` 获取任务允许修改的源码范围。三个模块、13 步、28 项基础实例和六份原有任务配置保持原有分工。RecHarness / VirtualMLE 在此基础上新增 6 个方法与 1 个搜索策略，见[方法映射、配置与验证](docs/paper_methods.md)。
 
 OneTrans 单 rank 训练启用 `--activation-checkpoint`，通过重算激活降低显存需求，保留原有 batch size、梯度累积、训练预算与评分协议。
 

@@ -39,6 +39,20 @@ from openrse.proposal.methods.knowledge import PaperRetrieval, TaskDiagnostics, 
 
 
 def register_methods(registry: MethodRegistry) -> None:
+    from .recharness import RecHarnessConfig, RecHarnessSearchPolicy, RoutedGenerator, GroupSelector, validate_group_contract
+    from .virtualmle import HierarchicalMemory, VirtualMLEConfig
+    registry.register_policy("recharness", RecHarnessSearchPolicy, config_type=RecHarnessConfig,
+        config_key="recharness", validator=validate_group_contract,
+        description="Grouped formal trials and deterministic delayed structural promotion.")
+    registry.register("generate_proposals", "recharness_routed", RoutedGenerator, capability="reason",
+        version="2", config_type=RecHarnessConfig, config_key="recharness",
+        description="Thompson routing before arm-conditioned hypothesis generation.")
+    registry.register("select_proposal", "recharness_group", GroupSelector, capability="reason",
+        config_type=RecHarnessConfig, config_key="recharness", validator=validate_group_contract,
+        description="Shared-parent equal-budget formal trials; reuse the measured winner.")
+    registry.register("retrieve_knowledge", "virtualmle_memory", HierarchicalMemory, capability="reason",
+        config_type=VirtualMLEConfig, config_key="virtualmle",
+        description="Task diagnostics plus short trajectory and condition-matched portable cognition.")
     registry.register("resolve_scope", "open", OpenScopeResolver, version="1",
                       description="Open exploration while retaining every supplied task constraint.")
     registry.register("resolve_scope", "constrained", ConstrainedScopeResolver, version="1",

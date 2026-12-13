@@ -1,0 +1,80 @@
+prepare_root: ../..
+run_root: ../../runs
+proposal_count: 2
+agent_step_limit: 30
+agent_timeout: 300
+scenario:
+  task_id: hstu-recharness-virtualmle-case
+  adapter: hstu
+  goal: Improve Beauty validation NDCG@10 through Thompson-routed, arm-conditioned
+    source edits.
+  source_mode: source
+  repository: ../../tasks/hstu/source
+  task_manifest: ../../tasks/hstu/task.json
+  metric: ndcg_at_10
+  direction: max
+  protocol_id: autorse-public-v2-hstu-full
+  command_timeout: 600
+  constraints:
+  - Use validation evidence only; preserve data preparation and the scorer.
+  - Keep candidate trials within the same frozen training and evaluation budget.
+  - 'Short mechanism case: every candidate shares the typed execution limits (512
+    training users, one epoch, at most 20 optimizer steps); keep the complete fixed
+    validation population.'
+  execution:
+    max_epochs: 1
+    max_optimizer_steps: 20
+    training_user_limit: 512
+    initialization: fresh
+methods:
+  retrieve_knowledge: virtualmle_memory
+  generate_proposals: recharness_routed
+  select_proposal: recharness_group
+  build_plan: training_plan
+  analyze_result: effect_analysis
+  select_evidence: recharness_group_feedback
+  distill_experience: virtualmle_reflection
+  apply_update: virtualmle_memory
+harnesses:
+  generate_proposals.recharness_routed: direct_llm
+  build_plan.training_plan: direct_llm
+  analyze_repository.default: mini_swe
+  implement_and_check.default: mini_swe
+  select_proposal.recharness_group: direct_llm
+  retrieve_knowledge.virtualmle_memory: direct_llm
+  distill_experience.virtualmle_reflection: direct_llm
+model:
+  backend: litellm
+  model_name: openai/deepseek-v4.1-flash
+  temperature: null
+  max_tokens: 8192
+  timeout_seconds: 180
+budget:
+  max_rounds: 2
+  max_calls: 300
+  max_calls_per_round: 150
+  max_cost: 5
+  wall_time_seconds: 5400
+method_configs:
+  recharness:
+    arms:
+    - arm_id: optimization
+      instruction: Improve optimizer or learning-rate scheduling.
+      domain: training
+      jump: false
+    - arm_id: regularization
+      instruction: Improve training regularization without changing model structure.
+      domain: training
+      jump: false
+    stagnation_window: 2
+    stagnation_threshold: 0.0
+    retune_rounds: 1
+    jump_margin: 1.0e-05
+  virtualmle:
+    backbone: hstu
+    context_tags:
+    - sequential_recommendation
+    short_window: 8
+    long_memory_paths: []
+search_policy: recharness
+max_execution_attempts: 2
