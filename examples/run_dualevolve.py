@@ -1,7 +1,14 @@
-"""Run dualevolve on HSTU / Beauty using OpenRSE. Adapted from PR #4."""
-from __future__ import annotations
+"""DualEvolve uses feedback from groups of trials to revise research rules.
 
-"""DualEvolve's bounded lineage and fixed promotion gate."""
+02  DualEvolveBackground supplies priors for mechanism design.
+05  DualEvolvePlanBuilder reuses the winning probe under the formal budget.
+13  DualEvolveOrchestration scores the group and revises guidance for later rounds.
+Search policy: DualEvolveSearchPolicy manages lineages, backtracking and promotion.
+
+Other workflow steps use built-in OpenRSE methods. HSTU / Beauty.
+"""
+
+from __future__ import annotations
 
 import json
 import math
@@ -10,6 +17,7 @@ from typing import Annotated
 
 from pydantic import Field
 
+from openrse import example_runner
 from openrse.contracts import AppConfig, ArtifactBundle, Contract, ExperimentPlan, ExperimentResult, ResearchContext
 from openrse.methods import MethodServices, RoundDirective
 from openrse.runtime.workspace import file_digest
@@ -636,63 +644,11 @@ class DualEvolveBackground(PaperRetrieval):
         return bundle
 
 
-# Execution hints are opt-in for this paper; shared framework prompts stay unchanged.
-class _PaperRunner:
-    def __init__(self, delegate):
-        self.delegate = delegate
-
-    def __getattr__(self, name):
-        return getattr(self.delegate, name)
-
-    def run(self, task):
-        if task.role == "repo_analyzer":
-            task = task.model_copy(update={"context": {
-                **task.context,
-                "implementation_phase": "Pre-implementation: inspect whether the planned change can be made. "
-                    "An unchanged checkout or absent proposed behavior is expected; the next step implements it. "
-                    "Report a blocker only when the plan cannot be implemented under its frozen constraints.",
-            }})
-        return self.delegate.run(task)
-
-
-class _PaperCheckReasoner:
-    def __init__(self, delegate):
-        self.delegate = delegate
-
-    def __getattr__(self, name):
-        return getattr(self.delegate, name)
-
-    def complete(self, task, payload, response_type):
-        if task in {"resolve_intent_check", "repair_intent_check",
-                    "resolve_mechanism_check", "repair_mechanism_check"}:
-            import inspect
-            from openrse.execution.check_runner import execution_record
-            payload = {**payload, "checker_runtime_interface": {
-                "argv1": "Read packet=json.load(open(sys.argv[1])). Candidate, parent and check_helper "
-                    "are top-level keys; inputs exists only in the design-time request.",
-                "execution_record": "check_helper.execution_record" + str(inspect.signature(execution_record)),
-                "measurement": "For subprocesses pass CompletedProcess or the caught exception to execution_record. "
-                    "For in-process measurements execute the function first; only after success append "
-                    "{'name': measurement_name, 'role': 'measurement', 'completed': True, 'timed_out': False, "
-                    "'returncode': None, 'exception_type': None}. Record caught exceptions with execution_record. "
-                    "Never pass None as a process result; check_helper has no observe_call helper.",
-            }}
-        return self.delegate.complete(task, payload, response_type)
-
-
-def _register_execution_hints(registry):
-    from dataclasses import replace
-    for harness, capability in (("mini_swe", "code"), ("mini_swe", "reason"), ("direct_llm", "reason")):
-        base = registry.harnesses.factories[harness, capability][1]
-        def configured(services, request, method, base=base):
-            bound = base(services, request, method)
-            return replace(bound, runner=_PaperRunner(bound.runner),
-                           reasoner=_PaperCheckReasoner(bound.reasoner))
-        registry.harnesses.register("dualevolve_" + harness, "1", capability, configured)
+PAPER_ID = "dualevolve"
 
 
 def register_paper(registry):
-    _register_execution_hints(registry)
+    example_runner.register_execution_hints(registry, PAPER_ID)
     registry.register("retrieve_knowledge", "dualevolve_background", DualEvolveBackground,
         capability="program", description="Read the embedded example background and optional supplied sources.")
 
@@ -765,47 +721,11 @@ TASK = {'prepare_root': '../..',
                                    'grading_repetitions': 3}},
  'budget': {'max_rounds': 18, 'wall_time_seconds': 172800}}
 
-
-# Keep these hints local to the paper's three execution stages.
-for _step in ("analyze_repository", "implement_and_check", "run_training"):
-    _method = TASK.get("methods", {}).get(_step, "default")
-    _key = _step + "." + _method
-    _harness = TASK.setdefault("harnesses", {}).get(_key, "mini_swe")
-    TASK["harnesses"][_key] = "dualevolve_" + _harness
+example_runner.configure_execution_hints(TASK, PAPER_ID)
 
 
 def main():
-    """Start this paper method using its embedded TASK configuration."""
-    import argparse
-    import copy
-    import json
-    import os
-    from pathlib import Path
-    from uuid import uuid4
-    from openrse.config import _resolve_task
-    from openrse.orchestrator import ResearchOrchestrator
-    from openrse.tasks.autorse.prepare import task_interpreter
-
-    parser = argparse.ArgumentParser(description=TASK["scenario"]["goal"])
-    parser.add_argument("--check", action="store_true", help="Validate method configuration without training")
-    parser.add_argument("--run-dir", type=Path)
-    parser.add_argument("--model", default=os.environ.get("OPENRSE_MODEL"))
-    args = parser.parse_args()
-    root = Path(__file__).resolve().parents[1]
-    config = _resolve_task(copy.deepcopy(TASK), root / "configs" / "tasks")
-    config.scenario.python = task_interpreter(root, config.scenario.python)
-    if args.model:
-        config.model.model_name = args.model
-    registry = paper_registry()
-    selected = registry.selected(config)
-    if args.check:
-        print(json.dumps(selected, ensure_ascii=False, indent=2))
-        return
-    run_dir = args.run_dir or config.run_root / (config.scenario.task_id + "-" + uuid4().hex[:8])
-    report = ResearchOrchestrator(config, run_dir, registry=registry).run()
-    print(json.dumps(report, ensure_ascii=False, indent=2))
-    if report.get("controller_status") == "partial":
-        raise SystemExit(1)
+    example_runner.run_example(TASK, paper_registry, __file__)
 
 
 if __name__ == "__main__":
