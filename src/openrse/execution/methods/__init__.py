@@ -37,7 +37,15 @@ from openrse.execution.methods.segments import (
 )
 
 
+from openrse.execution.methods.recrsi import RecrsiImplementationMethod, validate_recrsi_implementation
+
+
 def register_methods(registry: MethodRegistry) -> MethodRegistry:
+    registry.register(
+        "implement_and_check", "recrsi_implementation", RecrsiImplementationMethod,
+        capability="reason", validator=validate_recrsi_implementation,
+        description="Verify executable intent and enforce the source targets declared by the frozen program.",
+    )
     for name, factory, method_capability, description in (
         ("analyze_repository", AnalyzeRepositoryMethod, "code", "Analyze repository with a bounded coding subagent."),
         ("implement_and_check", ImplementAndCheckMethod, "code", "Implement the plan and repair failed checks."),

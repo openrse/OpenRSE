@@ -1,0 +1,57 @@
+# DualEvolve mechanism and orchestration experiment with the existing HSTU Beauty task.
+prepare_root: ../..
+run_root: ../../runs
+proposal_count: 3
+probe_selection: implementation
+scenario:
+  task_id: hstu-dualevolve
+  adapter: hstu
+  goal: Improve full-catalog Beauty NDCG@10 through evidence-grounded HSTU refinements under a fixed protocol.
+  source_mode: source
+  repository: ../../tasks/hstu/source
+  task_manifest: ../../tasks/hstu/task.json
+  knowledge_paths: [../knowledge/dualevolve_hstu.md]
+  metric: ndcg_at_10
+  direction: max
+  protocol_id: autorse-public-v2-hstu-full
+  command_timeout: 43200
+  execution:
+    max_epochs: 50
+  probe_execution:
+    max_epochs: 12
+methods:
+  retrieve_knowledge: [paper_retrieval, task_diagnostics, historical_experience]
+  generate_proposals: evidence_reasoning
+  select_proposal: probe_screening
+  build_plan: dualevolve_plan
+  analyze_result: [effect_analysis, hypothesis_analysis]
+  select_evidence: [result_feedback, process_feedback]
+  distill_experience: reflective_summary
+  apply_update: [context_memory, dualevolve_orchestration]
+harnesses:
+  retrieve_knowledge.task_diagnostics: mini_swe
+  generate_proposals.evidence_reasoning: direct_llm
+  build_plan.dualevolve_plan: direct_llm
+  analyze_repository.default: mini_swe
+  implement_and_check.default: mini_swe
+  analyze_result.hypothesis_analysis: direct_llm
+  distill_experience.reflective_summary: direct_llm
+  apply_update.dualevolve_orchestration: direct_llm
+model:
+  backend: litellm
+  model_name: openai/deepseek-v4.1-flash
+  temperature: null
+  max_tokens: 8192
+  timeout_seconds: 180
+# These are explicit starting values for HSTU Beauty, a different task from the paper.
+search_policy: dualevolve
+method_configs:
+  dualevolve:
+    beam_widths: [3, 2, 1]
+    noise_floor: 0.001
+    refinement_margin: 0.001
+    cost_coefficient: 0.5
+    grading_repetitions: 3
+budget:
+  max_rounds: 18
+  wall_time_seconds: 172800
