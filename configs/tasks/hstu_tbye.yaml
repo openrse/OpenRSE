@@ -1,0 +1,51 @@
+# Try Before You Evolve mechanism case on the standard HSTU validation protocol.
+prepare_root: ../..
+run_root: ../../runs
+proposal_count: 3
+max_execution_attempts: 2
+probe_selection: implementation
+search_policy: tbye_promotion
+scenario:
+  task_id: hstu-tbye
+  adapter: hstu
+  goal: Improve full-catalog Beauty NDCG@10 by screening independent HSTU training recipe changes.
+  source_mode: source
+  repository: ../../tasks/hstu/source
+  task_manifest: ../../tasks/hstu/task.json
+  metric: ndcg_at_10
+  direction: max
+  protocol_id: autorse-public-v2-hstu-full
+  command_timeout: 43200
+  execution:
+    max_epochs: 2
+    initialization: fresh
+  probe_execution:
+    max_optimizer_steps: 32
+    initialization: fresh
+methods:
+  retrieve_knowledge: [task_diagnostics, historical_experience]
+  generate_proposals: tbye_batch
+  select_proposal: tbye_screening
+  build_plan: training_plan
+  analyze_result: effect_analysis
+  distill_experience: facts_only
+  apply_update: context_memory
+method_configs:
+  generate_proposals.tbye_batch:
+    max_source_files: 6
+    history_rounds: 4
+  tbye_promotion:
+    min_gain: 0.0001
+harnesses:
+  retrieve_knowledge.task_diagnostics: mini_swe
+  generate_proposals.tbye_batch: direct_llm
+  build_plan.training_plan: direct_llm
+model:
+  backend: litellm
+  model_name: openai/deepseek-v4.1-flash
+  temperature: null
+  max_tokens: 8192
+  timeout_seconds: 180
+budget:
+  max_rounds: 2
+  wall_time_seconds: 172800
