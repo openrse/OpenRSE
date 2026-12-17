@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react'
+import { usePlotWidth } from '../lib/usePlotWidth'
 import { Award, TrendingUp, TrendingDown } from 'lucide-react'
 import type { TrendPoint } from '../types'
 import { formatDelta, formatMetric } from '../lib/constants'
-import { UI_TEXT, type Locale } from '../lib/i18n'
+import { UI_TEXT, metricLabel, type Locale } from '../lib/i18n'
 import { StatusPill } from './StatusPill'
 
 interface MetricTrajectoryProps {
@@ -26,140 +27,165 @@ export function MetricTrajectory({
   onSelectRound,
   locale,
 }: MetricTrajectoryProps) {
-  const [hoverIndex, setHoverIndex] = useState<number | null>(null)
+  const [hoverId, setHoverId] = useState<string | null>(null)
   const [showTable, setShowTable] = useState(false)
+  const [showProbes, setShowProbes] = useState(false)
   const t = UI_TEXT[locale]
 
-  const points = useMemo(
-    () => trends.filter((pt) => typeof pt.metrics?.[metric] === 'number' && Number.isFinite(pt.metrics[metric])),
-    [trends, metric],
-  )
+  // Short trials can be orders of magnitude below the formal scores. Exclude them
+  // from both axes until requested, while keeping all attempts in the table.
+  const { allScores, comparable } = useMemo(() => {
+    const allScores = trends.filter((pt) =>
+      (pt.kind === 'baseline' || pt.kind === 'formal' || pt.kind === 'probe') &&
+      pt.status === 'success' && Number.isFinite(pt.metrics?.[metric]),
+    )
+    return { allScores, comparable: allScores.filter((pt) => pt.kind !== 'probe') }
+  }, [trends, metric])
+  const probeCount = allScores.length - comparable.length
+  const points = showProbes ? allScores : comparable
 
+  // Compare unrounded, successful scores with the recorded champion. Probes are not eligible.
+  const winners = useMemo(() => new Set(comparable.filter(point =>
+    point.metrics[metric] === champion
+  )), [comparable, metric, champion])
+  const baselineBest = comparable.some(point => point.kind === 'baseline' && winners.has(point))
+  const bestLabel = winners.size > 1 ? t.tiedBest : t.bestBadge
+
+  const [plotRef, width] = usePlotWidth()
   const chart = useMemo(() => {
-    const W = 680
-    const H = 152
-    const padL = 60
-    const padR = 26
-    const padT = 22
-    const padB = 28
-
-    if (points.length === 0) {
-      return { W, H, padL, padR, padT, padB, coords: [], ticks: [], baselineY: null as number | null }
-    }
-
+    const W = Math.max(width, 240)
+    const H = Math.round(Math.min(184, Math.max(154, W * 0.16)))
+    const padR = 16
+    const padT = 18
+    const padB = 36
     const vals = points.map((p) => p.metrics[metric] as number)
-    if (typeof baseline === 'number' && Number.isFinite(baseline)) vals.push(baseline)
-    const minVal = Math.min(...vals)
-    const maxVal = Math.max(...vals)
+    const hasBaseline = typeof baseline === 'number' && Number.isFinite(baseline)
+    if (hasBaseline) vals.push(baseline)
+    const minVal = vals.length ? Math.min(...vals) : 0
+    const maxVal = vals.length ? Math.max(...vals) : 0
     const rawSpan = maxVal - minVal
-    const padSpan = rawSpan > 0 ? rawSpan * 0.18 : Math.abs(maxVal) * 0.05 || 0.05
+    const padSpan = rawSpan > 0 ? rawSpan * 0.2 : Math.abs(maxVal) * 0.05 || 0.05
     const low = minVal - padSpan
-    const high = maxVal + padSpan
-    const span = high - low || 1
-
-    const plotW = W - padL - padR
+    const span = maxVal + padSpan - low || 1
+    const tickDigits = rawSpan > 0 && rawSpan < 0.001 ? 6 : 4
     const plotH = H - padT - padB
-
     const yFor = (v: number) => padT + plotH - ((v - low) / span) * plotH
-    const xFor = (i: number) =>
-      points.length === 1 ? padL + plotW / 2 : padL + (i / (points.length - 1)) * plotW
-
-    const coords = points.map((p, i) => ({
-      x: xFor(i),
-      y: yFor(p.metrics[metric] as number),
-      value: p.metrics[metric] as number,
-      point: p,
+    const ticks = [0, 0.5, 1].map((ratio) => ({
+      y: padT + (1 - ratio) * plotH,
+      label: (low + ratio * span).toFixed(tickDigits),
     }))
-
-    const ticks = [0, 0.5, 1].map((ratio) => {
-      const val = low + ratio * span
-      return { y: yFor(val), label: val.toFixed(4) }
+    const padL = 16 + Math.max(...ticks.map((tick) => tick.label.length)) * 8
+    const plotW = W - padL - padR
+    const inset = Math.min(26, plotW * 0.12)
+    const baselineY = hasBaseline ? yFor(baseline) : null
+    const coords = points.map((point, i) => {
+      const value = vals[i]
+      const fraction = points.length === 1 ? 0.5 : i / (points.length - 1)
+      const x = padL + inset + fraction * (plotW - 2 * inset)
+      const y = yFor(value)
+      const label = point.id.length > 16 ? `${point.id.slice(0, 9)}…${point.id.slice(-6)}` : point.id
+      const score = formatMetric(value)
+      // Reserve space for both labels. Keep the endpoints inside the plot, away from the scale.
+      const half = Math.max(label.length, score.length) * 4
+      const labelX = Math.max(padL - 6 + half, Math.min(W - 2 - half, x))
+      const best = winners.has(point)
+      const priority = point.round === currentRound ? 3 : best ? 2 : i === 0 || i === points.length - 1 ? 1 : 0
+      return { x, y, value, point, score, label, half, labelX, priority, best, showLabel: false }
     })
 
-    const baselineY =
-      typeof baseline === 'number' && Number.isFinite(baseline) ? yFor(baseline) : null
+    // Keep all points interactive. Only thin the labels when their footprints overlap.
+    const occupied: { left: number; right: number }[] = []
+    for (const c of [...coords].sort((a, b) => b.priority - a.priority)) {
+      const left = c.labelX - c.half - 6
+      const right = c.labelX + c.half + 6
+      if (occupied.some((slot) => slot.left < right && left < slot.right)) continue
+      c.showLabel = true
+      occupied.push({ left, right })
+    }
+    const line = coords.filter(({ point }) => point.kind === 'baseline' || point.kind === 'formal')
+    return { W, H, padL, padR, padT, padB, coords, line, ticks, baselineY }
+  }, [width, points, metric, baseline, winners, currentRound])
 
-    return { W, H, padL, padR, padT, padB, coords, ticks, baselineY }
-  }, [points, metric, baseline])
-
-  const hovered = hoverIndex !== null ? chart.coords[hoverIndex] : null
+  const hovered = chart.coords.find(({ point }) => point.id === hoverId)
 
   return (
-    <section className="surface-card surface-card-float rounded-2xl overflow-hidden">
-      {/* Header */}
+    <section className="surface-card rounded-2xl overflow-hidden">
       <div
-        className="px-4 py-2.5 border-b flex items-center justify-between gap-3"
+        className="px-4 sm:px-5 py-2.5 border-b flex flex-wrap items-center justify-between gap-x-4 gap-y-2"
         style={{ borderColor: 'var(--border-hairline)' }}
       >
-        <div className="flex items-center gap-2">
-          {direction === 'min' ? (
-            <TrendingDown className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-          ) : (
-            <TrendingUp className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-          )}
-          <h2
-            className="font-display text-[13.5px] font-semibold"
-            style={{ color: 'var(--ink-primary)' }}
-          >
-            {t.trajectoryTitle} · <span className="font-mono-num">{metric}</span>
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0">
+          <h2 className="flex items-center gap-2.5 font-display text-section font-semibold tracking-tight">
+            {direction === 'min' ? (
+              <TrendingDown className="w-4 h-4 shrink-0 text-[var(--accent)]" />
+            ) : (
+              <TrendingUp className="w-4 h-4 shrink-0 text-[var(--accent)]" />
+            )}
+            {t.trajectoryTitle}
           </h2>
-        </div>
-        <div className="flex items-center gap-2 text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-          <span
-            className="px-2 py-0.5 rounded-md border font-medium"
-            style={{
-              backgroundColor: 'var(--bg-subtle)',
-              borderColor: 'var(--border-hairline)',
-              color: 'var(--ink-secondary)',
-            }}
-          >
+          <span className="inline-flex flex-wrap items-baseline gap-x-2 text-caption text-[var(--ink-muted)]">
+            <span title={metric} className="font-mono-num text-control text-[var(--ink-secondary)] [overflow-wrap:anywhere]">{metricLabel(metric)}</span>
             {direction === 'min' ? t.lowerBetter : t.higherBetter}
           </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-[var(--ink-muted)]">
+          {chart.baselineY !== null && (
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-5 border-t border-dashed" />
+              {t.baseline} <span className="font-mono-num">{formatMetric(baseline)}</span>
+              {baselineBest && <span className="font-medium text-[var(--ink-secondary)]">· {bestLabel}</span>}
+            </span>
+          )}
+          {probeCount > 0 && (
+            <button
+              type="button"
+              aria-pressed={showProbes}
+              onClick={() => setShowProbes((v) => !v)}
+              className="btn-quiet inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md font-medium"
+              style={{ borderColor: showProbes ? 'var(--accent)' : 'var(--border-control)' }}
+            >
+              <span aria-hidden="true" className="h-2 w-2 rounded-full border border-[var(--accent)]" />
+              {t.showProbes} ({probeCount})
+            </button>
+          )}
           {trends.length > 0 && (
             <button
               type="button"
+              aria-expanded={showTable}
               onClick={() => setShowTable((v) => !v)}
-              className="px-2 py-0.5 rounded-md border font-medium transition-colors cursor-pointer hover:border-[var(--accent)]"
-              style={{
-                backgroundColor: showTable ? 'var(--accent-soft)' : 'var(--bg-surface)',
-                borderColor: showTable ? 'var(--accent-border)' : 'var(--border-hairline)',
-                color: showTable ? 'var(--accent)' : 'var(--ink-secondary)',
-              }}
+              className="btn-pill px-2 py-0.5 rounded-md font-medium"
             >
               {showTable
-                ? locale === 'en'
-                  ? 'Hide Table'
-                  : '收起明细'
-                : locale === 'en'
-                  ? `Table (${trends.length})`
-                  : `明细 (${trends.length})`}
+                ? locale === 'en' ? 'Hide Table' : '收起明细'
+                : locale === 'en' ? `Table (${trends.length})` : `明细 (${trends.length})`}
             </button>
           )}
         </div>
       </div>
 
       {/* SVG Plot */}
-      <div className="px-4 py-2.5 relative">
+      <div ref={plotRef} className="mx-4 my-2.5 relative">
         {points.length === 0 ? (
           <div
             className="h-[116px] rounded-xl border border-dashed flex flex-col items-center justify-center gap-1 paper-grid"
             style={{ borderColor: 'var(--border-hairline)', color: 'var(--ink-muted)' }}
           >
-            <span className="text-[12.5px] font-medium">{t.waitingEval}</span>
+            <span className="text-control font-medium">{probeCount > 0 ? t.waitingFormal : t.waitingEval}</span>
           </div>
         ) : (
           <div className="relative">
             <svg
               viewBox={`0 0 ${chart.W} ${chart.H}`}
-              className="w-full h-[148px] overflow-visible select-none"
-              role="img"
+              className="w-full block select-none"
+              height={chart.H}
+              role="group"
               aria-label={t.trajectoryTitle}
-              onMouseLeave={() => setHoverIndex(null)}
+              onMouseLeave={() => setHoverId(null)}
             >
               <defs>
                 <linearGradient id="spruceArea" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.16" />
-                  <stop offset="100%" stopColor="var(--accent)" stopOpacity="0.0" />
+                  <stop offset="0%" stopColor="var(--hot)" stopOpacity="0.14" />
+                  <stop offset="100%" stopColor="var(--hot)" stopOpacity="0.0" />
                 </linearGradient>
               </defs>
 
@@ -172,13 +198,14 @@ export function MetricTrajectory({
                     y2={tick.y}
                     stroke="var(--border-hairline)"
                     strokeWidth="1"
+                    strokeDasharray="3 4"
                   />
                   <text
-                    x={chart.padL - 8}
+                    x={chart.padL - 14}
                     y={tick.y + 3.5}
                     textAnchor="end"
                     className="font-mono-num"
-                    fontSize="10.5"
+                    fontSize="12"
                     fill="var(--ink-muted)"
                   >
                     {tick.label}
@@ -196,39 +223,28 @@ export function MetricTrajectory({
                     stroke="var(--ink-muted)"
                     strokeWidth="1"
                     strokeDasharray="4 4"
-                    opacity="0.7"
+                    opacity="0.72"
                   />
-                  <text
-                    x={chart.W - chart.padR}
-                    y={chart.baselineY - 6}
-                    textAnchor="end"
-                    fontSize="10"
-                    className="font-mono-num"
-                    fill="var(--ink-muted)"
-                  >
-                    Baseline {formatMetric(baseline, 4)}
-                  </text>
                 </g>
               )}
 
-              {chart.coords.length > 1 && (
-                <path
-                  d={`M ${chart.coords[0].x} ${chart.H - chart.padB} L ${chart.coords
-                    .map((c) => `${c.x} ${c.y}`)
-                    .join(' L ')} L ${chart.coords[chart.coords.length - 1].x} ${chart.H - chart.padB} Z`}
-                  fill="url(#spruceArea)"
-                />
-              )}
-
-              {chart.coords.length > 1 && (
-                <polyline
-                  points={chart.coords.map((c) => `${c.x},${c.y}`).join(' ')}
-                  fill="none"
-                  stroke="var(--accent)"
-                  strokeWidth="2.3"
-                  strokeLinejoin="round"
-                  strokeLinecap="round"
-                />
+              {chart.line.length > 1 && (
+                <>
+                  <path
+                    d={`M ${chart.line[0].x} ${chart.H - chart.padB} L ${chart.line
+                      .map((c) => `${c.x} ${c.y}`)
+                      .join(' L ')} L ${chart.line[chart.line.length - 1].x} ${chart.H - chart.padB} Z`}
+                    fill="url(#spruceArea)"
+                  />
+                  <polyline
+                    points={chart.line.map((c) => `${c.x},${c.y}`).join(' ')}
+                    fill="none"
+                    stroke="var(--hot)"
+                    strokeWidth="2.25"
+                    strokeLinejoin="round"
+                    strokeLinecap="round"
+                  />
+                </>
               )}
 
               {hovered && (
@@ -237,7 +253,7 @@ export function MetricTrajectory({
                   x2={hovered.x}
                   y1={chart.padT}
                   y2={chart.H - chart.padB}
-                  stroke="var(--accent)"
+                  stroke="var(--hot)"
                   strokeWidth="1"
                   strokeDasharray="3 3"
                   opacity="0.5"
@@ -245,43 +261,49 @@ export function MetricTrajectory({
               )}
 
               {chart.coords.map((c, idx) => {
-                const isChampion =
-                  typeof champion === 'number' && Math.abs(c.value - champion) < 1e-12
+                const isBaselinePt = c.point.kind === 'baseline'
+                const isChampion = c.best
                 const isActiveRound = c.point.round === currentRound
-                const isHovered = hoverIndex === idx
-                const crowded = chart.coords.length > 6
-                const showValueLabel =
-                  !crowded ||
-                  idx === 0 ||
-                  idx === chart.coords.length - 1 ||
-                  isChampion ||
-                  isActiveRound ||
-                  isHovered
-                const showXLabel =
-                  !crowded ||
-                  idx === 0 ||
-                  idx === chart.coords.length - 1 ||
-                  idx % Math.ceil(chart.coords.length / 6) === 0 ||
-                  isActiveRound ||
-                  isHovered
+                const isHovered = c === hovered
+                const dotColor = isBaselinePt ? 'var(--ink-secondary)' : 'var(--hot)'
+                const ringColor = isBaselinePt ? 'var(--ink-muted)' : 'var(--hot)'
+                const nearBaseline = chart.baselineY !== null &&
+                  c.y - chart.baselineY > 6 && c.y - chart.baselineY < 30
+                const steepDrop = [chart.coords[idx - 1], chart.coords[idx + 1]].some(
+                  (adjacent) => adjacent && c.y - adjacent.y > 0.35 * Math.abs(c.x - adjacent.x),
+                )
+                const labelBelow = (nearBaseline || steepDrop) && c.y + 24 < chart.H - 23
+                const scoreY = labelBelow ? c.y + 24 : c.y - 15
 
                 return (
                   <g
                     key={c.point.id}
-                    className="cursor-pointer"
+                    className="metric-point cursor-pointer"
+                    tabIndex={0}
+                    role="button"
+                    aria-label={`${c.point.id} · ${c.point.kind} · ${metric} ${formatMetric(c.value)}${isChampion ? ` · ${bestLabel}` : ''}`}
+                    onFocus={() => setHoverId(c.point.id)}
+                    onBlur={() => setHoverId(null)}
+                    onKeyDown={(event) => {
+                      if (event.key !== 'Enter' && event.key !== ' ') return
+                      event.preventDefault()
+                      onSelectRound(c.point.round)
+                    }}
                     onClick={() => onSelectRound(c.point.round)}
-                    onMouseEnter={() => setHoverIndex(idx)}
+                    onMouseEnter={() => setHoverId(c.point.id)}
+                    onMouseLeave={() => setHoverId(null)}
                   >
                     <circle cx={c.x} cy={c.y} r="15" fill="transparent" />
-                    {/* Active round ring or champion/hover halo */}
+                    <circle className="metric-focus" aria-hidden="true" cx={c.x} cy={c.y} r="12.5" />
+                    {/* Active round ring or benchmark.css style outer ring */}
                     {(isActiveRound || isChampion || isHovered) && (
                       <circle
                         cx={c.x}
                         cy={c.y}
-                        r={isActiveRound ? 9 : isHovered ? 8 : 6.5}
-                        fill="var(--accent)"
-                        fillOpacity={isActiveRound ? 0.14 : 0.18}
-                        stroke={isActiveRound ? 'var(--accent)' : 'none'}
+                        r={isActiveRound ? 10 : isHovered ? 9 : 7.5}
+                        fill={dotColor}
+                        fillOpacity={isActiveRound ? 0.14 : 0.16}
+                        stroke={isActiveRound ? dotColor : 'none'}
                         strokeWidth={isActiveRound ? 1.5 : 0}
                         strokeDasharray={isActiveRound ? '2.5 2.5' : undefined}
                       />
@@ -289,35 +311,52 @@ export function MetricTrajectory({
                     <circle
                       cx={c.x}
                       cy={c.y}
-                      r={isActiveRound || isHovered ? 5 : 4}
-                      fill={c.point.kind === 'probe' ? 'var(--bg-surface-solid)' : 'var(--accent)'}
-                      stroke="var(--accent)"
+                      r={isActiveRound || isHovered ? 6 : 5.2}
+                      fill={c.point.kind === 'probe' ? 'var(--bg-surface-solid)' : dotColor}
+                      stroke="var(--bg-surface-solid)"
                       strokeWidth="2"
                     />
-                    {showXLabel && (
+                    <circle
+                      cx={c.x}
+                      cy={c.y}
+                      r={isActiveRound || isHovered ? 6.8 : 6}
+                      fill="none"
+                      stroke={ringColor}
+                      strokeWidth="1"
+                    />
+                    {c.showLabel && (
                       <text
-                        x={c.x}
-                        y={chart.H - 10}
+                        x={c.labelX}
+                        y={chart.H - 7}
                         textAnchor="middle"
-                        fontSize="10.5"
+                        fontSize="12"
                         className="font-mono-num"
-                        fill={isActiveRound || isHovered ? 'var(--accent)' : 'var(--ink-secondary)'}
-                        fontWeight={isActiveRound || isHovered ? 700 : 400}
+                        fill={isActiveRound || isHovered ? 'var(--rust)' : 'var(--ink-secondary)'}
+                        fontWeight={isActiveRound || isHovered ? 700 : 480}
                       >
-                        {c.point.id}
+                        {c.label}
                       </text>
                     )}
-                    {showValueLabel && (
+                    {c.showLabel && (
                       <text
-                        x={c.x}
-                        y={c.y - 10}
+                        x={c.labelX}
+                        y={scoreY < chart.padT + 12 ? chart.padT - 5 : scoreY}
+                        paintOrder="stroke"
+                        stroke="var(--bg-surface-solid)"
+                        strokeWidth="3"
                         textAnchor="middle"
-                        fontSize="10.5"
+                        fontSize="12"
                         className="font-mono-num"
-                        fill={isHovered || isChampion ? 'var(--ink-primary)' : 'var(--ink-secondary)'}
-                        fontWeight={isHovered || isChampion ? 600 : 500}
+                        fill={
+                          isBaselinePt
+                            ? 'var(--ink-secondary)'
+                            : isHovered || isChampion
+                              ? 'var(--rust)'
+                              : 'var(--ink-primary)'
+                        }
+                        fontWeight={isHovered || isChampion ? 700 : 600}
                       >
-                        {c.value.toFixed(4)}
+                        {c.score}
                       </text>
                     )}
                   </g>
@@ -327,15 +366,16 @@ export function MetricTrajectory({
 
             {hovered && (
               <div
-                className="modal-surface absolute top-1 pointer-events-none px-3 py-2 rounded-xl text-[12px] animate-fade-in z-10"
+                className="modal-surface absolute max-w-full w-max [overflow-wrap:anywhere] pointer-events-none px-3 py-2 rounded-lg text-caption z-10"
                 style={{
-                  left: `clamp(12px, calc(${((hovered.x / chart.W) * 100).toFixed(1)}% - 76px), calc(100% - 176px))`,
+                  [hovered.x < chart.W / 2 ? 'left' : 'right']: 0,
+                  [hovered.y < chart.H / 2 ? 'bottom' : 'top']: 0,
                 }}
               >
                 <div className="flex items-center gap-2 font-semibold mb-0.5">
                   <span className="font-mono-num">{hovered.point.id}</span>
                   <span
-                    className="text-[10.5px] uppercase px-1.5 py-0.2 rounded"
+                    className="text-caption uppercase px-1.5 py-0.5 rounded"
                     style={{
                       backgroundColor: 'var(--bg-canvas)',
                       color: 'var(--ink-muted)',
@@ -344,20 +384,20 @@ export function MetricTrajectory({
                     {hovered.point.kind}
                   </span>
                 </div>
-                <div className="font-mono-num text-[12.5px] font-semibold" style={{ color: 'var(--accent)' }}>
+                <div className="font-mono-num text-control font-semibold" style={{ color: 'var(--accent)' }}>
                   {metric}: {hovered.value.toFixed(6)}
                 </div>
                 {(() => {
                   const d = formatDelta(hovered.value, baseline, direction)
-                  if (!d || d.neutral) return null
+                  if (hovered.point.kind !== 'formal' || !d || d.neutral) return null
                   return (
                     <div
-                      className="font-mono-num text-[11.5px]"
+                      className="font-mono-num text-caption"
                       style={{
                         color: d.positive ? 'var(--status-success-fg)' : 'var(--status-error-fg)',
                       }}
                     >
-                      Δ vs Baseline: {d.text}
+                      {t.colDelta} {d.text}
                     </div>
                   )
                 })()}
@@ -370,60 +410,57 @@ export function MetricTrajectory({
       {/* Candidate results table (collapsible to keep focus on hero canvas) */}
       {showTable && trends.length > 0 && (
         <div className="border-t overflow-x-auto" style={{ borderColor: 'var(--border-hairline)' }}>
-          <table className="w-full text-left border-collapse text-[12.5px]">
+          <table className="w-full text-left border-collapse text-control whitespace-nowrap">
             <thead>
               <tr
-                className="border-b text-[11px] uppercase tracking-wider"
+                className="border-b text-caption uppercase tracking-wider"
                 style={{
                   backgroundColor: 'var(--bg-subtle)',
                   borderColor: 'var(--border-hairline)',
                   color: 'var(--ink-muted)',
                 }}
               >
-                <th className="py-2.5 px-4 font-semibold">{t.colExperiment}</th>
+                <th className="py-2.5 px-4 sm:pl-5 font-semibold">{t.colExperiment}</th>
                 <th className="py-2.5 px-3 font-semibold">{t.colKind}</th>
                 <th className="py-2.5 px-3 font-semibold">{t.colStatus}</th>
                 <th className="py-2.5 px-3 font-semibold text-right font-mono-num">{metric}</th>
-                <th className="py-2.5 px-4 font-semibold text-right">{t.colDelta}</th>
+                <th className="py-2.5 px-4 sm:pr-5 font-semibold text-right">{t.colDelta}</th>
               </tr>
             </thead>
             <tbody>
               {trends.map((item) => {
                 const val = item.metrics?.[metric]
-                const isChamp =
-                  typeof champion === 'number' &&
-                  typeof val === 'number' &&
-                  Math.abs(val - champion) < 1e-12 &&
-                  item.kind !== 'baseline'
-                const delta =
-                  item.kind === 'baseline' ? null : formatDelta(val, baseline, direction)
+                const isChamp = winners.has(item)
+                const delta = item.kind === 'formal' && item.status === 'success'
+                  ? formatDelta(val, baseline, direction)
+                  : null
 
                 return (
                   <tr
                     key={item.id}
-                    className="border-b last:border-b-0 transition-colors hover:bg-black/[0.015] dark:hover:bg-white/[0.02]"
+                    className="border-b last:border-b-0 hover:bg-[var(--bg-subtle)]"
                     style={{ borderColor: 'var(--border-hairline)' }}
                   >
-                    <td className="py-2.5 px-4 font-mono-num font-medium">
+                    <td className="py-2.5 px-4 sm:pl-5 font-mono-num font-medium">
                       <div className="flex items-center gap-2">
                         <span>{item.id}</span>
                         {isChamp && (
                           <span
-                            className="inline-flex items-center gap-0.5 text-[10.5px] px-1.5 py-0.2 rounded-full font-sans font-semibold"
+                            className="inline-flex items-center gap-0.5 text-caption px-1.5 py-0.5 rounded-full font-sans font-semibold"
                             style={{
                               backgroundColor: 'var(--accent-soft)',
                               color: 'var(--accent)',
                             }}
                           >
                             <Award className="w-3 h-3" />
-                            {t.bestBadge}
+                            {bestLabel}
                           </span>
                         )}
                       </div>
                     </td>
                     <td className="py-2.5 px-3">
                       <span
-                        className="text-[11px] font-mono-num px-1.5 py-0.5 rounded border"
+                        className="text-caption font-mono-num px-1.5 py-0.5 rounded border"
                         style={{
                           backgroundColor: 'var(--bg-canvas)',
                           borderColor: 'var(--border-hairline)',
@@ -442,10 +479,10 @@ export function MetricTrajectory({
                     >
                       {formatMetric(val)}
                     </td>
-                    <td className="py-2.5 px-4 text-right font-mono-num">
+                    <td className="py-2.5 px-4 sm:pr-5 text-right font-mono-num">
                       {delta ? (
                         <span
-                          className="text-[11.5px] font-medium px-1.5 py-0.5 rounded"
+                          className="text-caption font-medium px-1.5 py-0.5 rounded"
                           style={{
                             color: delta.neutral
                               ? 'var(--ink-muted)'

@@ -104,13 +104,25 @@ openrse run hstu
 openrse ui --port 8517
 ```
 
-在本机打开 [127.0.0.1:8517](http://127.0.0.1:8517)。仓库已包含构建好的前端，支持中英文切换。点击 **New Run**，选择任务、配置 13 步方法、设置模型与预算。启动前可用 **Preflight** 预检。
+在本机打开 [127.0.0.1:8517](http://127.0.0.1:8517)。工作台已预先构建，无需安装 Node.js。支持中英文切换、浅色和深色主题，拖动分隔线可调整两侧面板宽度。
 
-[![IntSR 工作台。验证指标从 0.038878 升至 0.042876，右侧检查器显示研究假设仍无定论。](assets/readme/workbench.png)](assets/readme/workbench.png)
+1. **启动研究**。点击 **新建研究**，选择任务并填写目标。在 **研究方法** 中逐步配置方法和执行方式，再设置 **预算与模型**。点击 **预检配置** 检查参数，确认后点击 **启动实验**。
+2. **追溯结果**。点击验证曲线上的数据点切换轮次，选中流程中的步骤，查看输出、输入、事件与产物。有短训记录时，点击 **显示短训** 即可查看。最佳分数只统计基线与正式实验。
+3. **对比实验**。点击 **比较研究**，选择两次运行。评测协议、指标和优化方向一致时，工作台会叠加显示两条曲线。
 
-图中 IntSR 的验证分数提高了，但研究假设仍标为 **Inconclusive（证据不足）**。点击步骤可查看输入、输出、事件和文件。使用 **Compare** 比较两次实验，工作台会先检查评测协议是否兼容。
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/workbench-zh-dark.png">
+  <img src="assets/readme/workbench-zh-light.png" alt="IntSR 第 2 轮的 13 个步骤全部完成。Macro NDCG@10 从 0.038878 经 0.040694 升至 0.042876。">
+</picture>
 
-[查看实验配置、自动生成的检查脚本与双实验对比截图](assets/readme/workbench-tour.png)
+上图用已归档的 IntSR 运行记录展示工作台的流程图和指标轨迹。Macro NDCG@10 从 **0.038878** 升至 **0.042876**，第 10 步对研究假设的判断仍为 **证据不足**。
+
+<details>
+<summary>查看上一版工作台的完整截图</summary>
+
+[运行概览与步骤详情](assets/readme/workbench.png) · [实验配置、自动生成的检查脚本与双实验对比](assets/readme/workbench-tour.png)
+
+</details>
 
 ## 六项任务
 

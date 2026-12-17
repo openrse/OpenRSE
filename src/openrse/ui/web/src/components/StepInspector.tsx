@@ -1,7 +1,6 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   FileText,
-  Code2,
   Copy,
   Check,
   CheckCircle2,
@@ -14,11 +13,11 @@ import {
   Sparkles,
   PanelRightClose,
   PanelRightOpen,
-  Award,
-  ArrowRight,
 } from 'lucide-react'
 import type { WorkflowEvent, WorkflowSnapshot } from '../types'
 import {
+  formatDelta,
+  formatMetric,
   formatHumanDuration,
   formatSmartNumber,
   formatTimestamp,
@@ -30,8 +29,10 @@ import {
   STEP_I18N,
   UI_TEXT,
   formatProtocolShort,
+  metricLabel,
   type Locale,
 } from '../lib/i18n'
+import { isPlainObject, isEmptyValue, stepOutputSections } from '../lib/stepOutput'
 import { StatusPill } from './StatusPill'
 
 type InspectorTab = 'output' | 'input' | 'events' | 'checkpoint' | 'artifacts'
@@ -47,20 +48,11 @@ interface StepInspectorProps {
   onToggleCollapse?: () => void
 }
 
-function isPlainObject(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v)
-}
-
-function isEmptyValue(v: unknown): boolean {
-  if (v === null || v === undefined || v === '') return true
-  if (Array.isArray(v)) return v.length === 0
-  if (isPlainObject(v)) return Object.values(v).every(isEmptyValue)
-  return false
-}
-
 function humanizeKey(key: string, locale: Locale): string {
   const dict = FIELD_I18N[locale]
   if (dict[key]) return dict[key]
+  const metric = metricLabel(key)
+  if (metric !== key) return metric
   return key
     .replace(/[_-]+/g, ' ')
     .replace(/\b\w/g, (c) => c.toUpperCase())
@@ -85,38 +77,41 @@ function countItems(v: unknown): number | null {
   return null
 }
 
-/**
- * Editorial inline text block with clean truncation
- */
+const words = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'word' }) : null
+
+// Prefer a paragraph ending near the limit. A word segment also works for unspaced Chinese.
+function prosePreview(text: string, limit: number) {
+  if (text.length <= limit) return text
+  const head = text.slice(0, limit)
+  const lineBreak = head.lastIndexOf('\n')
+  if (lineBreak >= limit * 0.65) return head.slice(0, lineBreak).trimEnd()
+  const boundary = words?.segment(text).containing(limit)?.index ?? head.lastIndexOf(' ')
+  return (boundary > 0 ? head.slice(0, boundary) : head).trimEnd()
+}
+
 function ProseText({ text, limit = 300, locale }: { text: string; limit?: number; locale: Locale }) {
   const [expanded, setExpanded] = useState(false)
   const t = UI_TEXT[locale]
-  if (text.length <= limit) {
-    return (
-      <p
-        className="text-[13px] leading-[1.65] whitespace-pre-wrap break-words"
-        style={{ color: 'var(--ink-primary)' }}
-      >
-        {text}
-      </p>
-    )
-  }
+  const preview = useMemo(() => prosePreview(text, limit), [text, limit])
+  const canExpand = preview !== text
   return (
     <div>
       <p
-        className="text-[13px] leading-[1.65] whitespace-pre-wrap break-words"
+        className="text-control leading-[1.55] whitespace-pre-wrap [overflow-wrap:anywhere]"
         style={{ color: 'var(--ink-primary)' }}
       >
-        {expanded ? text : `${text.slice(0, limit).trimEnd()}…`}
+        {canExpand && !expanded ? `${preview}…` : text}
       </p>
-      <button
-        type="button"
-        onClick={() => setExpanded((v) => !v)}
-        className="mt-1 text-[11.5px] font-medium cursor-pointer hover:underline"
-        style={{ color: 'var(--accent)' }}
-      >
-        {expanded ? t.collapseText : t.expandText(text.length)}
-      </button>
+      {canExpand && (
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((v) => !v)}
+          className="mt-1 text-caption font-medium text-[var(--rust)] hover:underline active:underline"
+        >
+          {expanded ? t.collapseText : t.expandText(text.length)}
+        </button>
+      )}
     </div>
   )
 }
@@ -140,15 +135,16 @@ function InlineDisclosure({
     <div>
       <button
         type="button"
+        aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="inline-flex items-center gap-1.5 text-[12px] font-medium py-1 px-2 -ml-2 rounded-md transition-colors cursor-pointer hover:bg-black/[0.04] dark:hover:bg-white/[0.05]"
+        className="btn-quiet inline-flex max-w-full items-center gap-1.5 text-left font-medium py-1 px-1.5 -ml-1.5 rounded-md"
         style={{ color: open ? 'var(--accent)' : 'var(--ink-secondary)' }}
       >
-        {open ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-        <span>{label}</span>
+        {open ? <ChevronDown className="w-3.5 h-3.5 shrink-0" /> : <ChevronRight className="w-3.5 h-3.5 shrink-0" />}
+        <span className="[overflow-wrap:anywhere]">{label}</span>
         {badge !== undefined && badge !== null && (
           <span
-            className="text-[10.5px] font-mono-num px-1.5 py-0.2 rounded-full"
+            className="text-caption font-mono-num px-1.5 rounded-full"
             style={{
               backgroundColor: 'var(--bg-hover)',
               color: 'var(--ink-muted)',
@@ -160,7 +156,7 @@ function InlineDisclosure({
       </button>
       {open && (
         <div
-          className="mt-2 pl-3 border-l space-y-2.5 animate-fade-in"
+          className="mt-1 pl-2.5 border-l space-y-2 animate-fade-in"
           style={{ borderColor: 'var(--border-strong)' }}
         >
           {children}
@@ -170,53 +166,40 @@ function InlineDisclosure({
   )
 }
 
-/**
- * Verification check list (Intent / Mechanism checks)
- */
+// A plan can list instructions. Only completed observations carry a check outcome.
 function CheckMatrix({ items, locale }: { items: unknown[]; locale: Locale }) {
   const t = UI_TEXT[locale]
   return (
-    <div className="divide-y" style={{ borderColor: 'var(--border-hairline)' }}>
+    <div className="space-y-3">
       {items.map((item, idx) => {
-        if (!isPlainObject(item)) {
-          return (
-            <div key={idx} className="py-2">
-              <EditorialValue value={item} depth={2} locale={locale} />
-            </div>
-          )
-        }
-        const passed = item.passed === true || item.status === 'passed' || item.status === 'success'
-        const failed = item.passed === false || item.status === 'failed'
-        const title = String(
-          item.name || item.check_id || item.id || item.criterion || `${t.checkPrefix} #${idx + 1}`,
-        )
-        const detail = item.summary || item.reason || item.details || item.message
+        if (!isPlainObject(item)) return <EditorialValue key={idx} value={item} depth={2} locale={locale} />
+        const values = isPlainObject(item.values) ? item.values : {}
+        const status = values.status ?? item.status
+        const passed = values.passed ?? item.passed
+        const unavailable = status === 'unavailable' || status === 'error'
+        const failed = passed === false || status === 'failed'
+        const verified = passed === true || status === 'passed' || status === 'success'
+        const Icon = unavailable ? Activity : failed ? XCircle : verified ? CheckCircle2 : Activity
+        const color = unavailable ? 'var(--ink-muted)' : failed ? 'var(--status-error-fg)' :
+          verified ? 'var(--status-success-fg)' : 'var(--ink-muted)'
+        const name = values.name || item.name || item.check_id || item.id || item.criterion
+        const text = item.summary || values.summary || item.reason || item.message
+        const extras = { ...item }
+        if (text === item.summary) delete extras.summary
         return (
-          <div key={idx} className="py-2.5 first:pt-0 last:pb-0 flex items-start gap-2.5">
-            {passed ? (
-              <CheckCircle2
-                className="w-4 h-4 shrink-0 mt-0.5"
-                style={{ color: 'var(--status-success-fg)' }}
-              />
-            ) : failed ? (
-              <XCircle
-                className="w-4 h-4 shrink-0 mt-0.5"
-                style={{ color: 'var(--status-error-fg)' }}
-              />
-            ) : (
-              <Activity className="w-4 h-4 shrink-0 mt-0.5" style={{ color: 'var(--ink-muted)' }} />
-            )}
-            <div className="min-w-0 flex-1">
-              <div className="text-[13px] font-medium" style={{ color: 'var(--ink-primary)' }}>
-                {title}
+          <div key={idx} className="flex items-start gap-2">
+            <Icon aria-hidden="true" className="mt-0.5 size-4 shrink-0" style={{ color }} />
+            <div className="flex-1 min-w-0 space-y-1">
+              <div className="text-control font-medium">{String(name || `${t.checkPrefix} ${idx + 1}`)}</div>
+              <div className="text-caption" style={{ color }}>
+                {unavailable ? humanizeKey(status, locale) : failed ? STATUS_I18N[locale].failed :
+                  verified ? STATUS_I18N[locale].success : String(status ?? t.unverified)}
               </div>
-              {detail != null && (
-                <div
-                  className="text-[12.5px] mt-0.5 whitespace-pre-wrap break-words"
-                  style={{ color: 'var(--ink-secondary)' }}
-                >
-                  {typeof detail === 'string' ? detail : JSON.stringify(detail, null, 2)}
-                </div>
+              {typeof text === 'string' && <ProseText text={text} locale={locale} />}
+              {!isEmptyValue(extras) && (
+                <InlineDisclosure label={humanizeKey('details', locale)}>
+                  <EditorialValue value={extras} depth={2} locale={locale} />
+                </InlineDisclosure>
               )}
             </div>
           </div>
@@ -226,159 +209,117 @@ function CheckMatrix({ items, locale }: { items: unknown[]; locale: Locale }) {
   )
 }
 
-/**
- * Smart Record Item: promotes kind/id as badge, leads with summary/hypothesis prose,
- * and tucks nested evidence/values into clean inline disclosures at the bottom.
- */
-function SmartRecordItem({
-  obj,
-  index,
-  depth,
-  locale,
-}: {
+// Show what the record says before evidence paths, hashes and implementation details.
+function SmartRecordItem({ obj, index, depth, locale, compareProposals }: {
   obj: Record<string, unknown>
   index: number
   depth: number
   locale: Locale
+  compareProposals: boolean
 }) {
   const t = UI_TEXT[locale]
-  const primaryTitle =
-    (typeof obj.proposal_id === 'string' && obj.proposal_id) ||
-    (typeof obj.memory_id === 'string' && obj.memory_id) ||
-    (typeof obj.title === 'string' && obj.title) ||
-    (typeof obj.target === 'string' && humanizeToken(obj.target)) ||
-    (typeof obj.kind === 'string' && humanizeToken(obj.kind)) ||
-    (typeof obj.id === 'string' && obj.id) ||
-    (typeof obj.name === 'string' && obj.name) ||
-    `${t.recordPrefix} ${index + 1}`
-
-  const secondaryTag =
-    typeof obj.kind === 'string' && humanizeToken(obj.kind) !== primaryTitle
-      ? humanizeToken(obj.kind)
-      : typeof obj.change_object === 'string'
-        ? obj.change_object
-        : typeof obj.version === 'string' || typeof obj.version === 'number'
-          ? `v${obj.version}`
-          : null
-
-  // Headline prose keys shown prominently first
-  const proseKeys = [
-    'summary',
-    'hypothesis',
-    'fact',
-    'excerpt',
-    'implementation_task',
-    'rationale',
-    'interpretation',
-    'recommendation',
-    'expected_impact',
-  ]
-  const skipInBody = new Set([
-    'proposal_id',
-    'memory_id',
-    'title',
-    'kind',
-    'status',
-    'id',
-    'name',
-    'target',
-  ])
-
-  const shownProse: [string, string][] = []
-  for (const pk of proseKeys) {
-    const val = obj[pk]
-    if (typeof val === 'string' && val.trim().length > 0) {
-      shownProse.push([pk, val.trim()])
-      skipInBody.add(pk)
-    }
+  const fields = { ...obj }
+  const titleKey = ['proposal_id', 'memory_id', 'title', 'target', 'name', 'source', 'kind', 'id']
+    .find(key => typeof fields[key] === 'string' && fields[key])
+  const title = titleKey ? String(fields[titleKey]) : `${t.recordPrefix} ${index + 1}`
+  if (titleKey) delete fields[titleKey]
+  const status = typeof fields.status === 'string' ? fields.status : null
+  if (status) delete fields.status
+  if (compareProposals && typeof fields.hypothesis === 'string' && fields.hypothesis.trim()) {
+    const { hypothesis, change_object, expected_impact, verification, ...extras } = fields
+    const details = { change_object, expected_impact, verification, ...extras }
+    return (
+      <div className="py-3 first:pt-0 last:pb-0 space-y-1.5">
+        <div className="flex flex-wrap items-baseline justify-between gap-1 text-control font-semibold">
+          {title}
+          {status && <StatusPill status={status} locale={locale} compact />}
+        </div>
+        <ProseText text={hypothesis} limit={160} locale={locale} />
+        {!isEmptyValue(details) && (
+          <InlineDisclosure label={t.proposalDetails}>
+            <EditorialValue value={details} depth={depth + 1} locale={locale} />
+          </InlineDisclosure>
+        )}
+      </div>
+    )
   }
 
-  const scalarExtras: [string, unknown][] = []
-  const nestedExtras: [string, unknown][] = []
+  // Method-specific reflections and measured effects can be nested one level down.
+  const content = isPlainObject(fields.content) ? { ...fields.content } : null
+  const reflection = content?.reflection
+  if (content && !isEmptyValue(reflection)) {
+    delete content.reflection
+    fields.content = content
+  }
+  const values = isPlainObject(fields.values) ? { ...fields.values } : null
+  const delta = values && typeof values.metric_delta === 'number' &&
+    (values.direction === 'min' || values.direction === 'max')
+    ? formatDelta(values.metric_delta, 0, values.direction) : null
+  if (values && delta) {
+    delete values.metric_delta
+    fields.values = values
+  }
 
-  for (const [k, v] of Object.entries(obj)) {
-    if (skipInBody.has(k) || isEmptyValue(v)) continue
-    if (typeof v === 'object' && v !== null) {
-      nestedExtras.push([k, v])
-    } else {
-      scalarExtras.push([k, v])
+  const prose: [string, string][] = []
+  for (const key of ['hypothesis', 'summary', 'fact', 'excerpt', 'change_object', 'expected_impact',
+    'implementation_task', 'rationale', 'interpretation', 'recommendation', 'content']) {
+    const value = fields[key]
+    if (typeof value === 'string' && value.trim()) {
+      prose.push([key, value])
+      delete fields[key]
     }
   }
 
   return (
-    <div className="py-3 first:pt-0 last:pb-0 space-y-2">
-      {/* Item Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <span
-            className="text-[12px] font-semibold tracking-tight"
-            style={{ color: 'var(--accent)' }}
-          >
-            {primaryTitle}
-          </span>
-          {secondaryTag && (
-            <span
-              className="text-[11px] font-mono-num px-1.5 py-0.2 rounded border truncate max-w-[180px]"
-              style={{
-                backgroundColor: 'var(--bg-subtle)',
-                borderColor: 'var(--border-hairline)',
-                color: 'var(--ink-muted)',
-              }}
-            >
-              {secondaryTag}
-            </span>
-          )}
-        </div>
-        {typeof obj.status === 'string' && (
-          <StatusPill status={obj.status} locale={locale} compact />
-        )}
+    <div className="py-3 first:pt-0 last:pb-0 space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
+        <span className="text-control font-semibold [overflow-wrap:anywhere]">
+          {titleKey === 'kind' ? humanizeToken(title) : title}
+        </span>
+        {status && <StatusPill status={status} locale={locale} compact />}
       </div>
-
-      {/* Headline Prose */}
-      {shownProse.map(([k, text], idx) => (
-        <div key={k} className="space-y-0.5">
-          {shownProse.length > 1 && idx > 0 && (
-            <div
-              className="text-[11px] font-semibold uppercase tracking-wider"
-              style={{ color: 'var(--ink-muted)' }}
-            >
-              {humanizeKey(k, locale)}
-            </div>
+      {delta && (
+        <DeltaRow
+          label={typeof values?.metric === 'string' ? `Δ ${metricLabel(values.metric)}` : humanizeKey('metric_delta', locale)}
+          delta={delta}
+        />
+      )}
+      {!isEmptyValue(reflection) && (
+        <EditorialValue value={reflection} fieldKey="reflection" depth={depth + 1} locale={locale} />
+      )}
+      {prose.map(([key, text], i) => (
+        <div key={key} className="space-y-0.5">
+          {(i > 0 || key === 'hypothesis') && (
+            <div className="text-caption font-medium text-[var(--ink-muted)]">{humanizeKey(key, locale)}</div>
           )}
-          <ProseText text={text} limit={260} locale={locale} />
+          <ProseText text={text} limit={i === 0 ? 260 : 160} locale={locale} />
         </div>
       ))}
-
-      {/* Compact inline scalar key-values */}
-      {scalarExtras.length > 0 && (
-        <div className="grid grid-cols-1 gap-1 pt-0.5">
-          {scalarExtras.map(([k, v]) => (
-            <div key={k} className="flex items-baseline justify-between gap-3 text-[12px]">
-              <span className="shrink-0" style={{ color: 'var(--ink-muted)' }}>
-                {humanizeKey(k, locale)}
-              </span>
-              <span className="text-right min-w-0 break-words">
-                <EditorialScalar value={v} fieldKey={k} locale={locale} />
-              </span>
-            </div>
-          ))}
-        </div>
+      {Object.entries(fields).filter(([, value]) => !isEmptyValue(value))
+        .sort(([, a], [, b]) => Number(typeof a === 'object') - Number(typeof b === 'object')).map(([key, value]) =>
+        typeof value === 'object' || (typeof value === 'string' && value.length > 120) ? (
+          <InlineDisclosure key={key} label={humanizeKey(key, locale)} badge={countItems(value)}>
+            <EditorialValue value={value} depth={depth + 1} fieldKey={key} locale={locale} />
+          </InlineDisclosure>
+        ) : <FieldRow key={key} fieldKey={key} value={value} locale={locale} />,
       )}
+    </div>
+  )
+}
 
-      {/* Tucked nested disclosures (Evidence, Values, Details, etc.) */}
-      {nestedExtras.length > 0 && (
-        <div className="pt-0.5 space-y-1">
-          {nestedExtras.map(([k, v]) => (
-            <InlineDisclosure
-              key={k}
-              label={humanizeKey(k, locale)}
-              badge={countItems(v)}
-              defaultOpen={false}
-            >
-              <EditorialValue value={v} depth={depth + 1} fieldKey={k} locale={locale} />
-            </InlineDisclosure>
-          ))}
-        </div>
+// Short values align to the opposite edge. Wrapped values start at the left margin.
+function FieldRow({ fieldKey, value, locale }: { fieldKey: string; value: unknown; locale: Locale }) {
+  const prose = typeof value === 'string' &&
+    (value.length > 64 || value.includes('\n')) && !isHexOrProtocolString(value, fieldKey)
+  return (
+    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-caption [overflow-wrap:anywhere]">
+      <span className="text-[var(--ink-muted)]">{humanizeKey(fieldKey, locale)}</span>
+      {prose ? (
+        <div className="w-full"><ProseText text={value} locale={locale} /></div>
+      ) : (
+        <span className="min-w-0 text-[var(--ink-secondary)]">
+          <EditorialScalar value={value} fieldKey={fieldKey} locale={locale} />
+        </span>
       )}
     </div>
   )
@@ -399,7 +340,7 @@ function EditorialScalar({
   if (typeof value === 'boolean') {
     return (
       <span
-        className="inline-flex items-center text-[11.5px] font-medium px-1.5 py-0.2 rounded"
+        className="inline-flex items-center text-caption font-medium px-1.5 rounded"
         style={{
           backgroundColor: value ? 'var(--status-success-bg)' : 'var(--status-error-bg)',
           color: value ? 'var(--status-success-fg)' : 'var(--status-error-fg)',
@@ -414,7 +355,7 @@ function EditorialScalar({
     const formatted = formatSmartNumber(value, fieldKey)
     return (
       <span
-        className="font-mono-num text-[12.5px] font-semibold"
+        className="font-mono-num text-control font-semibold"
         style={{ color: 'var(--ink-primary)' }}
         title={formatted.title}
       >
@@ -424,6 +365,13 @@ function EditorialScalar({
   }
 
   if (typeof value === 'string') {
+    if (fieldKey === 'exploration_mode' && (value === 'open' || value === 'constrained')) {
+      return (
+        <span className="text-control text-[var(--ink-primary)]" title={value}>
+          {locale === 'en' ? humanizeToken(value) : METHOD_I18N[locale][value]}
+        </span>
+      )
+    }
     if (value in statusLabels) {
       return <StatusPill status={value} locale={locale} compact />
     }
@@ -431,7 +379,7 @@ function EditorialScalar({
       const short = formatProtocolShort(value) || `${value.slice(0, 14)}…${value.slice(-8)}`
       return (
         <span
-          className="font-mono-num text-[11.5px] px-1.5 py-0.2 rounded border"
+          className="font-mono-num text-caption px-1.5 rounded border"
           style={{
             backgroundColor: 'var(--bg-subtle)',
             borderColor: 'var(--border-hairline)',
@@ -444,13 +392,13 @@ function EditorialScalar({
       )
     }
     return (
-      <span className="text-[12.5px]" style={{ color: 'var(--ink-primary)' }}>
+      <span className="text-control" style={{ color: 'var(--ink-primary)' }}>
         {value}
       </span>
     )
   }
 
-  return <span className="text-[12.5px]">{String(value)}</span>
+  return <span className="text-control">{String(value)}</span>
 }
 
 /**
@@ -471,7 +419,7 @@ function EditorialValue({
 
   if (isEmptyValue(value)) {
     return (
-      <p className="text-[12.5px] italic py-1" style={{ color: 'var(--ink-muted)' }}>
+      <p className="text-control italic py-1" style={{ color: 'var(--ink-muted)' }}>
         {depth === 0 ? t.emptyStepContent : t.noRecords}
       </p>
     )
@@ -489,8 +437,28 @@ function EditorialValue({
   }
 
   if (Array.isArray(value)) {
-    if (fieldKey === 'intent_checks' || fieldKey === 'mechanism_checks' || fieldKey === 'checks') {
+    if (fieldKey === 'intent_checks' || fieldKey === 'mechanism_checks' ||
+        (fieldKey === 'checks' && value.some(isPlainObject))) {
       return <CheckMatrix items={value} locale={locale} />
+    }
+
+    // Keep instructions in reading order, even when each one is short enough for a tag.
+    if (
+      value.every((v) => typeof v === 'string') &&
+      (['constraints', 'checks'].includes(fieldKey ?? '') || value.some((v) => v.length >= 90 && !isHexOrProtocolString(v)))
+    ) {
+      return (
+        <ol className="space-y-3">
+          {value.map((text, i) => (
+            <li key={i} className="grid grid-cols-[1.25rem_minmax(0,1fr)] items-baseline gap-2">
+              <span className="text-caption tabular-nums font-medium text-[var(--ink-muted)]" aria-hidden="true">
+                {String(i + 1).padStart(2, '0')}
+              </span>
+              <ProseText text={text} limit={340} locale={locale} />
+            </li>
+          ))}
+        </ol>
+      )
     }
 
     // String pill list
@@ -500,7 +468,7 @@ function EditorialValue({
           {value.map((item, i) => (
             <span
               key={i}
-              className="text-[11.5px] font-mono-num px-2 py-0.5 rounded-md border break-all"
+              className="text-caption font-mono-num px-2 py-0.5 rounded-md border [overflow-wrap:anywhere]"
               style={{
                 backgroundColor: 'var(--bg-surface)',
                 borderColor: 'var(--border-hairline)',
@@ -520,6 +488,7 @@ function EditorialValue({
           isPlainObject(item) ? (
             <SmartRecordItem
               key={idx}
+              compareProposals={value.length > 1 && (fieldKey === 'proposals' || fieldKey === 'otherProposals')}
               obj={item}
               index={idx}
               depth={depth + 1}
@@ -539,41 +508,9 @@ function EditorialValue({
     const entries = Object.entries(value).filter(([, v]) => !isEmptyValue(v))
     if (entries.length === 0) {
       return (
-        <p className="text-[12.5px] italic py-1" style={{ color: 'var(--ink-muted)' }}>
+        <p className="text-control italic py-1" style={{ color: 'var(--ink-muted)' }}>
           {t.noRecords}
         </p>
-      )
-    }
-
-    // Pure numeric dictionary -> sleek 2-col metric strip
-    if (entries.every(([, v]) => typeof v === 'number')) {
-      return (
-        <div className="grid grid-cols-2 gap-2">
-          {entries.map(([k, v]) => {
-            const formatted = formatSmartNumber(v as number, k)
-            return (
-              <div
-                key={k}
-                className="rounded-lg border px-2.5 py-2"
-                style={{
-                  backgroundColor: 'var(--bg-surface)',
-                  borderColor: 'var(--border-hairline)',
-                }}
-                title={formatted.title}
-              >
-                <div className="text-[11px] truncate" style={{ color: 'var(--ink-muted)' }}>
-                  {humanizeKey(k, locale)}
-                </div>
-                <div
-                  className="font-mono-num text-[13.5px] font-semibold mt-0.5"
-                  style={{ color: 'var(--ink-primary)' }}
-                >
-                  {formatted.text}
-                </div>
-              </div>
-            )
-          })}
-        </div>
       )
     }
 
@@ -593,12 +530,12 @@ function EditorialValue({
     }
 
     return (
-      <div className="space-y-4">
+      <div className={depth === 0 ? 'space-y-3' : 'space-y-1.5'}>
         {/* Narrative summaries first */}
         {proseEntries.map(([k, text]) => (
           <div key={k} className="space-y-1">
             <div
-              className="text-[11px] font-semibold uppercase tracking-wider"
+              className="text-caption font-medium"
               style={{ color: 'var(--ink-muted)' }}
             >
               {humanizeKey(k, locale)}
@@ -607,24 +544,10 @@ function EditorialValue({
           </div>
         ))}
 
-        {/* Compact key-value hairline table (softly muted inside recessed inspector) */}
         {scalarEntries.length > 0 && (
-          <div
-            className="divide-y rounded-xl border px-3"
-            style={{
-              backgroundColor: 'var(--bg-subtle)',
-              borderColor: 'var(--border-hairline)',
-            }}
-          >
+          <div className="space-y-2">
             {scalarEntries.map(([k, v]) => (
-              <div key={k} className="py-2 flex items-baseline justify-between gap-2 text-[12px]">
-                <span className="shrink-0" style={{ color: 'var(--ink-muted)' }}>
-                  {humanizeKey(k, locale)}
-                </span>
-                <span className="text-right min-w-0 break-all" style={{ color: 'var(--ink-secondary)' }}>
-                  <EditorialScalar value={v} fieldKey={k} locale={locale} />
-                </span>
-              </div>
+              <FieldRow key={k} fieldKey={k} value={v} locale={locale} />
             ))}
           </div>
         )}
@@ -663,7 +586,7 @@ function EditorialValue({
     )
   }
 
-  return <span className="text-[13px]">{String(value)}</span>
+  return <span className="text-control">{String(value)}</span>
 }
 
 function TopSection({
@@ -685,35 +608,25 @@ function TopSection({
     >
       <button
         type="button"
+        aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="w-full flex items-center justify-between gap-2 pb-2 text-left cursor-pointer group"
+        className="w-full flex items-center justify-between gap-2 rounded-md text-left text-[var(--ink-primary)] hover:text-[var(--rust)] active:underline"
       >
-        <div className="flex items-center gap-2">
-          <span
-            className="text-[12px] font-semibold uppercase tracking-[0.08em]"
-            style={{ color: 'var(--ink-secondary)' }}
-          >
+        <span className="flex flex-1 justify-between items-center gap-1.5 min-w-0">
+          <span className="text-control font-semibold [overflow-wrap:anywhere]">
             {title}
           </span>
           {count !== null && (
-            <span
-              className="text-[11px] font-mono-num px-1.5 py-0.2 rounded-full"
-              style={{
-                backgroundColor: 'var(--bg-hover)',
-                color: 'var(--ink-muted)',
-              }}
-            >
-              {count}
-            </span>
+            <span className="text-caption tabular-nums text-[var(--ink-muted)]">{count}</span>
           )}
-        </div>
+        </span>
         {open ? (
           <ChevronDown className="w-3.5 h-3.5" style={{ color: 'var(--ink-muted)' }} />
         ) : (
           <ChevronRight className="w-3.5 h-3.5" style={{ color: 'var(--ink-muted)' }} />
         )}
       </button>
-      {open && <div className="animate-fade-in">{children}</div>}
+      {open && <div className="mt-2.5 animate-fade-in">{children}</div>}
     </section>
   )
 }
@@ -724,7 +637,7 @@ function EventTimeline({ events, locale }: { events: WorkflowEvent[]; locale: Lo
 
   if (!events || events.length === 0) {
     return (
-      <p className="text-[13px] italic py-4 text-center" style={{ color: 'var(--ink-muted)' }}>
+      <p className="text-control italic py-4 text-center" style={{ color: 'var(--ink-muted)' }}>
         {t.noRecords}
       </p>
     )
@@ -793,7 +706,7 @@ function EventTimeline({ events, locale }: { events: WorkflowEvent[]; locale: Lo
                     <StatusPill status={status} locale={locale} compact />
                   ) : (
                     <span
-                      className="text-[11px] font-mono-num uppercase px-1.5 py-0.5 rounded"
+                      className="text-caption font-mono-num uppercase px-1.5 py-0.5 rounded"
                       style={{
                         backgroundColor: 'var(--bg-subtle)',
                         color: 'var(--ink-secondary)',
@@ -802,15 +715,15 @@ function EventTimeline({ events, locale }: { events: WorkflowEvent[]; locale: Lo
                       {ev.kind || 'event'}
                     </span>
                   )}
-                  <span className="text-[11.5px] font-mono-num" style={{ color: 'var(--ink-muted)' }}>
+                  <span className="text-caption font-mono-num" style={{ color: 'var(--ink-muted)' }}>
                     #{seq}
                   </span>
                 </div>
 
-                <div className="flex items-center gap-2 text-[11.5px] font-mono-num">
+                <div className="flex flex-wrap items-center gap-2 text-caption font-mono-num">
                   {deltaSec !== null && deltaSec > 0 && (
                     <span
-                      className="px-1.5 py-0.2 rounded"
+                      className="px-1.5 rounded"
                       style={{
                         backgroundColor: 'var(--accent-soft)',
                         color: 'var(--accent)',
@@ -832,7 +745,7 @@ function EventTimeline({ events, locale }: { events: WorkflowEvent[]; locale: Lo
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
+              <div className="flex flex-wrap items-center gap-1.5 text-caption">
                 {stepId && (
                   <span
                     className="px-2 py-0.5 rounded-md border font-medium"
@@ -887,180 +800,95 @@ function EventTimeline({ events, locale }: { events: WorkflowEvent[]; locale: Lo
   )
 }
 
-/**
- * Tailored Spotlight Cards for high-value steps (Proposals, Selection, Result Analysis, Self-Evolution)
- */
-function DomainSpotlight({
-  node,
-  output,
-  input,
-  metric,
-  locale,
-}: {
-  node: string
-  output: unknown
-  input: unknown
-  metric: string
-  locale: Locale
-}) {
-  const out = isPlainObject(output) ? output : null
-  const inp = isPlainObject(input) ? input : null
-  if (!out) return null
+// Render each named group once. Unknown steps and non-object outputs use the general view.
+function StepOutput({ snapshot, locale, onPreviewArtifact }: Pick<StepInspectorProps, 'snapshot' | 'locale' | 'onPreviewArtifact'>) {
+  const sections = useMemo(() => stepOutputSections(snapshot), [snapshot])
+  const { run, number, detail, trends } = snapshot
+  const t = UI_TEXT[locale]
+  if (!sections.length) return <EditorialValue value={detail.output} locale={locale} />
 
-  // 1) Select Proposal Spotlight: highlight winning proposal + sibling candidates
-  if (node === 'select_proposal' && typeof out.proposal_id === 'string') {
-    const selectedId = out.proposal_id
-    const allProposals = Array.isArray(inp?.proposals)
-      ? (inp!.proposals as unknown[]).filter(isPlainObject)
-      : []
-    const winner = allProposals.find((p) => p.proposal_id === selectedId)
-    return (
-      <div
-        className="rounded-xl border p-3.5 space-y-2.5"
-        style={{
-          backgroundColor: 'var(--status-success-bg)',
-          borderColor: 'var(--status-success-border)',
-        }}
-      >
-        <div className="flex items-center justify-between gap-2">
-          <span
-            className="inline-flex items-center gap-1.5 text-[12px] font-semibold"
-            style={{ color: 'var(--status-success-fg)' }}
-          >
-            <Award className="w-3.5 h-3.5" />
-            {locale === 'en' ? 'Selected Proposal' : '入选方案'} ·{' '}
-            <code className="font-mono-num">{selectedId}</code>
-          </span>
-          {winner && typeof winner.change_object === 'string' && (
-            <span
-              className="text-[10.5px] font-mono-num px-1.5 py-0.2 rounded border"
-              style={{
-                backgroundColor: 'var(--bg-surface-solid)',
-                borderColor: 'var(--border-hairline)',
-                color: 'var(--ink-secondary)',
-              }}
-            >
-              {winner.change_object}
-            </span>
-          )}
-        </div>
-        {winner && typeof winner.hypothesis === 'string' && (
-          <ProseText text={winner.hypothesis} limit={220} locale={locale} />
-        )}
-      </div>
-    )
-  }
+  return (
+    <div className="space-y-4">
+      {sections.map(({ key, fields, collapsed }) => {
+        const entries = Object.entries(fields).filter(([, value]) => !isEmptyValue(value))
+        const single = entries.length === 1 && entries[0][0] === key
+        const count = single && Array.isArray(fields[key]) ? fields[key].length : null
+        return (
+          <TopSection key={key} title={humanizeKey(key, locale)} count={count} defaultOpen={!collapsed}>
+            <div className="space-y-2">
+              {entries.map(([field, value]) => {
+                if ((field === 'log' || field === 'check_log') && typeof value === 'string') {
+                  const path = value.replaceAll('\\', '/')
+                  // Preview only an exact artifact supplied by the workbench, never an arbitrary output path.
+                  const link = snapshot.links.find(file => path === file ||
+                    (file.startsWith('rounds/') && path.endsWith('/' + file)))
+                  if (link) return (
+                    <button
+                      key={field}
+                      type="button"
+                      onClick={() => onPreviewArtifact(link)}
+                      title={value}
+                      className="inline-flex max-w-full items-center gap-1.5 text-control text-left text-[var(--rust)] hover:underline active:underline"
+                    >
+                      <FileText className="size-3.5 shrink-0" />
+                      <span>{link.split('/').slice(-2).join('/')}</span>
+                    </button>
+                  )
+                }
+                if (key === 'metrics' && field === run.metric && typeof value === 'number') {
+                  // Only compare a measured formal result with the baseline.
+                  const formal = snapshot.result?.kind !== 'probe' && trends.some(point =>
+                    point.round === number && point.kind === 'formal' && point.status === 'success' &&
+                    point.metrics?.[field] === value)
+                  const delta = formal ? formatDelta(value, run.baseline, run.direction) : null
+                  return (
+                    <div key={field} className="space-y-1 tabular-nums">
+                      <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                        <span className="text-control text-[var(--ink-secondary)]" title={field}>{metricLabel(field)}</span>
+                        <strong className="text-title font-semibold">{formatMetric(value)}</strong>
+                      </div>
+                      {delta && <DeltaRow label={t.vsBaseline} delta={delta} />}
+                    </div>
+                  )
+                }
+                if (field === 'metric_delta') {
+                  const change = isPlainObject(value) ? value[run.metric] : value
+                  const delta = typeof change === 'number' ? formatDelta(change, 0, run.direction) : null
+                  if (delta && (!isPlainObject(value) || Object.keys(value).length === 1)) {
+                    return <DeltaRow key={field} label={humanizeKey(field, locale)} delta={delta} />
+                  }
+                }
+                if (single) {
+                  return <EditorialValue key={field} fieldKey={field} depth={1} value={value} locale={locale} />
+                }
+                if (typeof value !== 'object') {
+                  return <FieldRow key={field} fieldKey={field} value={value} locale={locale} />
+                }
+                return (
+                  <InlineDisclosure
+                    key={field} label={humanizeKey(field, locale)} badge={countItems(value)}
+                    defaultOpen={field === 'metrics' || field === 'blockers'}
+                  >
+                    <EditorialValue fieldKey={field} depth={1} value={value} locale={locale} />
+                  </InlineDisclosure>
+                )
+              })}
+            </div>
+          </TopSection>
+        )
+      })}
+    </div>
+  )
+}
 
-  // 2) Analyze Result Spotlight: verdict + primary metric delta card
-  if (node === 'analyze_result') {
-    const verdict = typeof out.hypothesis_verdict === 'string' ? out.hypothesis_verdict : null
-    const passed = typeof out.checks_passed === 'boolean' ? out.checks_passed : null
-    const deltaObj = isPlainObject(out.metric_delta) ? out.metric_delta : null
-    const mainDelta =
-      deltaObj && typeof deltaObj[metric] === 'number' ? (deltaObj[metric] as number) : null
-
-    if (!verdict && passed === null && mainDelta === null) return null
-
-    const positive = mainDelta !== null && mainDelta > 0
-    return (
-      <div
-        className="rounded-xl border p-3.5 space-y-2"
-        style={{
-          backgroundColor: 'var(--bg-surface)',
-          borderColor: 'var(--border-strong)',
-        }}
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
-            {verdict && (
-              <span
-                className="text-[11.5px] font-semibold px-2 py-0.5 rounded-md"
-                style={{
-                  backgroundColor: 'var(--accent-soft)',
-                  color: 'var(--ink-primary)',
-                }}
-              >
-                {humanizeToken(verdict)}
-              </span>
-            )}
-            {passed !== null && (
-              <span
-                className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md"
-                style={{
-                  backgroundColor: passed ? 'var(--status-success-bg)' : 'var(--status-error-bg)',
-                  color: passed ? 'var(--status-success-fg)' : 'var(--status-error-fg)',
-                }}
-              >
-                {passed ? (
-                  <CheckCircle2 className="w-3 h-3" />
-                ) : (
-                  <XCircle className="w-3 h-3" />
-                )}
-                {passed
-                  ? locale === 'en'
-                    ? 'Checks Valid'
-                    : '验证有效'
-                  : locale === 'en'
-                    ? 'Checks Failed'
-                    : '验证未通过'}
-              </span>
-            )}
-          </div>
-
-          {mainDelta !== null && (
-            <span
-              className="text-[12px] font-mono-num font-bold px-2 py-0.5 rounded-md"
-              style={{
-                backgroundColor: positive ? 'var(--status-success-bg)' : 'var(--status-error-bg)',
-                color: positive ? 'var(--status-success-fg)' : 'var(--status-error-fg)',
-              }}
-            >
-              {mainDelta > 0 ? '+' : ''}
-              {mainDelta.toFixed(6)}
-            </span>
-          )}
-        </div>
-      </div>
-    )
-  }
-
-  // 3) Apply Update Spotlight: version bump receipt
-  if (
-    node === 'apply_update' &&
-    (out.before_version !== undefined || out.after_version !== undefined)
-  ) {
-    return (
-      <div
-        className="rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-2"
-        style={{
-          backgroundColor: 'var(--bg-surface)',
-          borderColor: 'var(--border-strong)',
-        }}
-      >
-        <span className="text-[12px] font-medium" style={{ color: 'var(--ink-secondary)' }}>
-          {locale === 'en' ? 'Policy / Memory State' : '研究模型与记忆版本'}
-        </span>
-        <span
-          className="inline-flex items-center gap-1.5 font-mono-num text-[12.5px] font-semibold"
-          style={{ color: 'var(--ink-primary)' }}
-        >
-          <span>v{String(out.before_version ?? 0)}</span>
-          <ArrowRight className="w-3.5 h-3.5" style={{ color: 'var(--ink-muted)' }} />
-          <span
-            className="px-1.5 py-0.2 rounded"
-            style={{
-              backgroundColor: 'var(--status-success-bg)',
-              color: 'var(--status-success-fg)',
-            }}
-          >
-            v{String(out.after_version ?? '—')}
-          </span>
-        </span>
-      </div>
-    )
-  }
-
-  return null
+function DeltaRow({ label, delta }: { label: string; delta: NonNullable<ReturnType<typeof formatDelta>> }) {
+  const color = delta.neutral ? 'var(--ink-muted)' : delta.positive ? 'var(--status-success-fg)' : 'var(--status-error-fg)'
+  return (
+    <div className="flex flex-wrap items-baseline justify-between gap-x-2 text-caption text-[var(--ink-muted)]">
+      <span>{label}</span>
+      <span className="font-medium tabular-nums text-control" style={{ color }}>{delta.text}</span>
+    </div>
+  )
 }
 
 function ArtifactsBrowser({
@@ -1112,7 +940,7 @@ function ArtifactsBrowser({
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder={locale === 'en' ? 'Filter artifacts by filename…' : '按文件名筛选产物…'}
-          className="w-full pl-8 pr-2.5 py-1.5 text-[12px] rounded-lg border outline-none"
+          className="w-full pl-8 pr-2.5 py-1.5 text-caption rounded-lg border placeholder:text-[var(--ink-muted)]"
           style={{
             backgroundColor: 'var(--bg-surface)',
             borderColor: 'var(--border-hairline)',
@@ -1121,7 +949,7 @@ function ArtifactsBrowser({
         />
       </div>
 
-      <div className="flex items-center gap-1">
+      <div className="flex flex-wrap items-center gap-1">
         {(
           [
             ['all', locale === 'en' ? 'All' : '全部'],
@@ -1136,7 +964,8 @@ function ArtifactsBrowser({
               key={key}
               type="button"
               onClick={() => setFilter(key)}
-              className="px-2 py-0.5 text-[11.5px] rounded-md transition-colors cursor-pointer"
+              aria-pressed={active}
+              className="px-1.5 py-0.5 text-caption rounded-md transition-colors cursor-pointer"
               style={{
                 backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
                 color: active ? 'var(--accent)' : 'var(--ink-muted)',
@@ -1150,7 +979,7 @@ function ArtifactsBrowser({
       </div>
 
       {filtered.length === 0 ? (
-        <p className="text-[12.5px] py-8 text-center" style={{ color: 'var(--ink-muted)' }}>
+        <p className="text-control py-8 text-center" style={{ color: 'var(--ink-muted)' }}>
           {t.noArtifacts}
         </p>
       ) : (
@@ -1170,7 +999,7 @@ function ArtifactsBrowser({
             >
               <FileText className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
               <span
-                className="text-[12px] font-mono-num break-all flex-1"
+                className="text-caption font-mono-num min-w-0 [overflow-wrap:anywhere] flex-1"
                 style={{ color: 'var(--ink-primary)' }}
               >
                 {filePath}
@@ -1178,6 +1007,76 @@ function ArtifactsBrowser({
             </button>
           ))}
         </div>
+      )}
+    </div>
+  )
+}
+
+function InspectorJson({ value, locale }: { value: unknown; locale: Locale }) {
+  const t = UI_TEXT[locale]
+  const [showRawJson, setShowRawJson] = useState(false)
+  const [copied, setCopied] = useState<'ok' | 'failed' | null>(null)
+  const rawJsonText = useMemo(() => JSON.stringify(value ?? null, null, 2), [value])
+  useEffect(() => {
+    if (!copied) return
+    const timeout = window.setTimeout(() => setCopied(null), 1800)
+    return () => window.clearTimeout(timeout)
+  }, [copied])
+
+  const copyJson = async () => {
+    try {
+      await navigator.clipboard.writeText(rawJsonText)
+      setCopied('ok')
+    } catch {
+      setShowRawJson(true)
+      setCopied('failed')
+    }
+  }
+
+  return (
+    <div
+      className="pt-3 border-t"
+      style={{ borderColor: 'var(--border-hairline)' }}
+    >
+      <div className="flex items-center justify-between">
+        <button
+          type="button"
+          onClick={() => setShowRawJson((v) => !v)}
+          aria-expanded={showRawJson}
+          className="inline-flex items-center gap-1.5 text-caption font-medium hover:underline"
+          style={{ color: 'var(--ink-muted)' }}
+        >
+          <span>{t.rawJson}</span>
+          {showRawJson ? (
+            <ChevronDown className="w-3.5 h-3.5" />
+          ) : (
+            <ChevronRight className="w-3.5 h-3.5" />
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={copyJson}
+          className="inline-flex items-center gap-1 text-caption px-1.5 -mr-1.5 py-1 rounded-md text-[var(--ink-muted)] hover:bg-[var(--bg-hover)] active:bg-[var(--bg-pressed)]"
+        >
+          {copied === 'ok' ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+          <span role="status">{copied === 'ok' ? t.copied : t.copy}</span>
+        </button>
+      </div>
+      {copied === 'failed' && <p role="status" className="mt-2 text-caption text-[var(--status-error-fg)]">{t.copyFailed}</p>}
+      {showRawJson && (
+        <pre
+          tabIndex={0}
+          aria-label={t.rawJson}
+          onKeyDown={(e) => e.stopPropagation()}
+          className="mt-2 p-3 rounded-xl border text-caption leading-relaxed font-mono-num overflow-auto max-h-[340px] m-0"
+          style={{
+            backgroundColor: 'var(--bg-surface)',
+            borderColor: 'var(--border-hairline)',
+            color: 'var(--ink-secondary)',
+          }}
+        >
+          {rawJsonText}
+        </pre>
       )}
     </div>
   )
@@ -1192,8 +1091,6 @@ export function StepInspector({
   collapsed = false,
   onToggleCollapse,
 }: StepInspectorProps) {
-  const [showRawJson, setShowRawJson] = useState(false)
-  const [copied, setCopied] = useState(false)
   const t = UI_TEXT[locale]
 
   const { detail, statuses, links } = snapshot
@@ -1224,18 +1121,6 @@ export function StepInspector({
         : activeTab === 'events'
           ? detail.events
           : detail.checkpoint
-
-  const rawJsonText = JSON.stringify(tabData ?? null, null, 2)
-
-  const copyJson = async () => {
-    try {
-      await navigator.clipboard.writeText(rawJsonText)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1600)
-    } catch {
-      // ignore
-    }
-  }
 
   const tabs: { key: InspectorTab; label: string; count?: number }[] = [
     { key: 'output', label: t.tabOutput },
@@ -1268,7 +1153,7 @@ export function StepInspector({
         />
 
         <div
-          className="text-[10.5px] font-mono-num font-semibold px-1.5 py-0.5 rounded"
+          className="text-caption font-mono-num font-semibold px-1.5 py-0.5 rounded"
           style={{ backgroundColor: 'var(--bg-hover)', color: 'var(--ink-secondary)' }}
           title={localizedStepTitle}
         >
@@ -1320,80 +1205,50 @@ export function StepInspector({
 
   return (
     <aside
-      className="glass-rail flex flex-col h-full border-l overflow-hidden"
-      style={{
-        borderColor: 'var(--border-hairline)',
-      }}
+      aria-label={t.inspectorEyebrow}
+      className="glass-rail flex flex-col h-full border-l border-[var(--border-hairline)] overflow-hidden"
     >
-      {/* Quiet Frosted Inspector Header */}
-      <div
-        className="px-4 pt-3.5 pb-0 border-b shrink-0"
-        style={{
-          backgroundColor: 'var(--bg-subtle)',
-          borderColor: 'var(--border-hairline)',
-        }}
-      >
-        <div className="flex items-center justify-between gap-2 mb-1">
-          <div className="flex items-center gap-1.5 min-w-0">
-            {onToggleCollapse && (
-              <button
-                type="button"
-                onClick={onToggleCollapse}
-                title={locale === 'en' ? 'Collapse step inspector' : '收起步骤详情栏'}
-                className="p-1 -ml-1 rounded-md transition-colors hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer shrink-0"
-                style={{ color: 'var(--ink-muted)' }}
-              >
-                <PanelRightClose className="w-3.5 h-3.5" />
-              </button>
-            )}
-            <span
-              className="text-[10px] font-mono-num uppercase tracking-[0.12em] truncate"
-              style={{ color: 'var(--ink-muted)' }}
-            >
-              {t.inspectorEyebrow} · {snapshot.number === 0 ? 'BASELINE' : `R${snapshot.number}`}
-            </span>
-          </div>
+      <div className="px-4 pt-4 border-b border-[var(--border-hairline)] shrink-0">
+        <div className="flex items-center gap-2">
+          <h2 className="min-w-0 flex-1 text-section font-semibold leading-snug [overflow-wrap:anywhere]" title={detail.node}>
+            {localizedStepTitle}
+          </h2>
           <StatusPill status={stepStatus} locale={locale} compact />
+          {onToggleCollapse && (
+            <button
+              type="button"
+              onClick={onToggleCollapse}
+              title={locale === 'en' ? 'Collapse step inspector' : '收起步骤详情栏'}
+              className="btn-quiet shrink-0 p-1 -mr-1 rounded-md"
+            >
+              <PanelRightClose className="size-3.5" />
+            </button>
+          )}
         </div>
-
-        <h2
-          className="font-display text-[15.5px] font-semibold tracking-tight"
-          style={{ color: 'var(--ink-secondary)' }}
-        >
-          {localizedStepTitle}
-        </h2>
-
-        {/* One-line quick meta strip: node + clickable Method pill + duration */}
-        <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-          <code className="font-mono-num">{detail.node}</code>
-          <span>·</span>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1.5 text-caption tabular-nums text-[var(--ink-muted)]">
+          <span>{snapshot.number === 0 ? t.baseTab : `R${snapshot.number}`}</span>
+          {stepDurationSec !== null && (
+            <span className="inline-flex items-center gap-1">
+              <Clock className="size-3" />
+              {formatHumanDuration(stepDurationSec)}
+            </span>
+          )}
           <button
             type="button"
             onClick={() => onTabChange(activeTab === 'checkpoint' ? 'output' : 'checkpoint')}
             title={locale === 'en' ? 'Inspect method & checkpoint details' : '查看方法与检查点详情'}
-            className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded border transition-colors cursor-pointer hover:border-[var(--accent)]"
-            style={{
-              backgroundColor: activeTab === 'checkpoint' ? 'var(--accent-soft)' : 'transparent',
-              borderColor: activeTab === 'checkpoint' ? 'var(--accent-border)' : 'var(--border-hairline)',
-              color: activeTab === 'checkpoint' ? 'var(--accent)' : 'var(--ink-secondary)',
-            }}
+            aria-pressed={activeTab === 'checkpoint'}
+            className="ml-auto inline-flex max-w-full items-center gap-1 rounded px-1 py-0.5 text-left hover:bg-[var(--bg-hover)] active:bg-[var(--bg-pressed)] aria-pressed:text-[var(--rust)]"
           >
-            <Sparkles className="w-3 h-3" />
-            <span>{methodDisplay || t.tabMethod}</span>
+            <span className="[overflow-wrap:anywhere]">
+              {methodDisplay && <span className="sr-only">{t.tabMethod} </span>}
+              <span className="font-medium">{methodDisplay || t.tabMethod}</span>
+            </span>
+            {activeTab === 'checkpoint' ? <ChevronDown className="size-3 shrink-0" /> : <ChevronRight className="size-3 shrink-0" />}
           </button>
-          {stepDurationSec !== null && (
-            <>
-              <span>·</span>
-              <span className="inline-flex items-center gap-1 font-mono-num">
-                <Clock className="w-3 h-3 opacity-70" />
-                {formatHumanDuration(stepDurationSec)}
-              </span>
-            </>
-          )}
         </div>
 
-        {/* 4 spacious unclipped underline tabs */}
-        <div className="flex items-center gap-1 mt-2.5 -mb-px">
+        <div className="flex flex-wrap items-center justify-between gap-x-1 mt-2 -mx-1.5 -mb-px">
           {tabs.map((tabItem) => {
             const active = activeTab === tabItem.key
             return (
@@ -1401,7 +1256,8 @@ export function StepInspector({
                 key={tabItem.key}
                 type="button"
                 onClick={() => onTabChange(tabItem.key)}
-                className="inline-flex items-center gap-1 px-2 py-1.5 text-[11.5px] border-b-2 transition-colors cursor-pointer whitespace-nowrap"
+                aria-pressed={active}
+                className="inline-flex items-center gap-1 px-1.5 py-1.5 text-caption border-b-2 whitespace-nowrap hover:bg-[var(--bg-hover)] active:bg-[var(--bg-pressed)]"
                 style={{
                   borderColor: active ? 'var(--accent)' : 'transparent',
                   color: active ? 'var(--ink-primary)' : 'var(--ink-muted)',
@@ -1410,15 +1266,7 @@ export function StepInspector({
               >
                 <span>{tabItem.label}</span>
                 {typeof tabItem.count === 'number' && tabItem.count > 0 && (
-                  <span
-                    className="text-[10px] font-mono-num px-1 rounded"
-                    style={{
-                      backgroundColor: 'var(--bg-hover)',
-                      color: 'var(--ink-muted)',
-                    }}
-                  >
-                    {tabItem.count}
-                  </span>
+                  <span className="font-normal tabular-nums text-[var(--ink-muted)]">{tabItem.count}</span>
                 )}
               </button>
             )
@@ -1427,7 +1275,10 @@ export function StepInspector({
       </div>
 
       {/* Scrollable Flat Editorial Body */}
-      <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
+      <div
+        key={JSON.stringify([snapshot.run.id, snapshot.number, detail.node, activeTab])}
+        className="flex-1 overflow-y-auto p-4 space-y-4 [overflow-wrap:anywhere]"
+      >
         {activeTab === 'artifacts' ? (
           <ArtifactsBrowser
             links={links}
@@ -1436,75 +1287,23 @@ export function StepInspector({
           />
         ) : activeTab === 'events' ? (
           <EventTimeline events={stepEvents} locale={locale} />
+        ) : activeTab === 'output' ? (
+          <StepOutput snapshot={snapshot} locale={locale} onPreviewArtifact={onPreviewArtifact} />
         ) : (
           <>
-            {activeTab === 'output' && (
-              <DomainSpotlight
-                node={detail.node}
-                output={detail.output}
-                input={detail.input}
-                metric={snapshot.run.metric}
-                locale={locale}
-              />
+            {activeTab === 'checkpoint' && (
+              <code className="block text-caption text-[var(--ink-muted)]">{detail.node}</code>
             )}
             <EditorialValue value={tabData ?? null} locale={locale} />
           </>
         )}
 
-        {/* Raw JSON utility footer (only on JSON-backed tabs) */}
-        {activeTab !== 'artifacts' && (
-          <div
-            className="pt-3 border-t"
-            style={{ borderColor: 'var(--border-hairline)' }}
-          >
-            <div className="flex items-center justify-between">
-              <button
-                type="button"
-                onClick={() => setShowRawJson((v) => !v)}
-                className="inline-flex items-center gap-1.5 text-[11.5px] font-medium cursor-pointer"
-                style={{ color: 'var(--ink-muted)' }}
-              >
-                <Code2 className="w-3.5 h-3.5" />
-                <span>{t.rawJson}</span>
-                {showRawJson ? (
-                  <ChevronDown className="w-3.5 h-3.5" />
-                ) : (
-                  <ChevronRight className="w-3.5 h-3.5" />
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={copyJson}
-                className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-md border transition-colors cursor-pointer"
-                style={{
-                  backgroundColor: 'var(--bg-surface)',
-                  borderColor: 'var(--border-hairline)',
-                  color: 'var(--ink-secondary)',
-                }}
-              >
-                {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                {copied ? t.copied : t.copy}
-              </button>
-            </div>
-            {showRawJson && (
-              <pre
-                className="mt-2 p-3 rounded-xl border text-[11.5px] leading-relaxed font-mono-num overflow-auto max-h-[340px] m-0"
-                style={{
-                  backgroundColor: 'var(--bg-surface)',
-                  borderColor: 'var(--border-hairline)',
-                  color: 'var(--ink-secondary)',
-                }}
-              >
-                {rawJsonText}
-              </pre>
-            )}
-          </div>
-        )}
+        {activeTab !== 'artifacts' && <InspectorJson value={tabData} locale={locale} />}
       </div>
 
       {/* Subtle keyboard navigation footer */}
       <div
-        className="px-4 py-2 border-t text-[10.5px] flex items-center justify-between shrink-0 select-none"
+        className="px-4 py-2 border-t text-caption flex items-center justify-between shrink-0 select-none"
         style={{
           borderColor: 'var(--border-hairline)',
           color: 'var(--ink-muted)',

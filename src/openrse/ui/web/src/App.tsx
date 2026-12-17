@@ -4,31 +4,18 @@ import {
   GitCompareArrows,
   Sun,
   Moon,
-  Clock,
-  Cpu,
-  Gauge,
   FlaskConical,
   AlertTriangle,
   GripVertical,
   Languages,
-  Check,
-  Shield,
+  PanelLeftOpen,
 } from 'lucide-react'
 import type { RunSummary, WorkflowSnapshot } from './types'
 import { api } from './lib/api'
-import {
-  DEFAULT_PHASES,
-  formatDelta,
-  formatDuration,
-  formatMetric,
-} from './lib/constants'
-import {
-  STEP_I18N,
-  UI_TEXT,
-  formatProtocolShort,
-  type Locale,
-} from './lib/i18n'
-import { StatusPill } from './components/StatusPill'
+import { UI_TEXT, type Locale } from './lib/i18n'
+import { useMediaQuery } from './lib/useMediaQuery'
+import { WorkbenchDialog } from './components/WorkbenchDialog'
+import { RunOverview } from './components/RunOverview'
 import { RunSidebar } from './components/RunSidebar'
 import { PipelineStage } from './components/PipelineStage'
 import { MetricTrajectory } from './components/MetricTrajectory'
@@ -37,17 +24,16 @@ import { ExperimentBuilder } from './components/ExperimentBuilder'
 import { CompareModal } from './components/CompareModal'
 import { ArtifactModal } from './components/ArtifactModal'
 import foxLogo from './assets/openrse_fox.svg'
-import wordmarkDark from './assets/openrse_wordmark_dark.svg'
+import wordmarkBrown from './assets/openrse_wordmark_brown.svg'
 import wordmarkWhite from './assets/openrse_wordmark_white.svg'
 
 type InspectorTab = 'output' | 'input' | 'events' | 'checkpoint' | 'artifacts'
 
-const LOCAL_CLOCK = new Intl.DateTimeFormat('en-GB', {
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-  hourCycle: 'h23',
-})
+const PANES = {
+  runs: { initial: 224, min: 200, max: 480 },
+  inspector: { initial: 344, min: 300, max: 720 },
+}
+type Pane = keyof typeof PANES
 
 function readInitialQuery() {
   const params = new URLSearchParams(window.location.search)
@@ -56,6 +42,18 @@ function readInitialQuery() {
     round: params.has('round') ? Number(params.get('round')) : null,
     node: params.get('node') || 'resolve_scope',
   }
+}
+
+function getRoundScore(snapshot: WorkflowSnapshot) {
+  const { run, number, trends } = snapshot
+  if (number === 0) return run.baseline ?? null
+  // A probe is not comparable with the baseline. A group may have several formal candidates.
+  const scores = trends
+    .filter((point) => point.round === number && point.kind === 'formal' && point.status === 'success')
+    .map((point) => point.metrics?.[run.metric])
+    .filter((score): score is number => typeof score === 'number' && Number.isFinite(score))
+  const best = run.direction === 'min' ? Math.min : Math.max
+  return scores.length ? best(...scores) : null
 }
 
 export default function App() {
@@ -67,14 +65,19 @@ export default function App() {
 
   const [runs, setRuns] = useState<RunSummary[]>([])
   const [initialLoading, setInitialLoading] = useState(true)
-  const [snapshot, setSnapshot] = useState<WorkflowSnapshot | null>(null)
+  const [loadedSnapshot, setSnapshot] = useState<WorkflowSnapshot | null>(null)
+  const snapshot = loadedSnapshot?.run.id === selectedRun ? loadedSnapshot : null
   const [errorBanner, setErrorBanner] = useState<string>('')
   const [nowSec, setNowSec] = useState<number>(() => Date.now() / 1000)
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  const narrow = useMediaQuery('(max-width: 700px)')
+  const [runsOpen, setRunsOpen] = useState(false)
+  useEffect(() => {
+    if (!narrow) setRunsOpen(false)
+  }, [narrow])
   const [inspectorCollapsed, setInspectorCollapsed] = useState(false)
-  const [inspectorWidth, setInspectorWidth] = useState(344)
-  const [copiedProtocol, setCopiedProtocol] = useState(false)
+  const [widths, setWidths] = useState({ runs: PANES.runs.initial, inspector: PANES.inspector.initial })
 
   const [locale, setLocale] = useState<Locale>(() => {
     try {
@@ -95,7 +98,8 @@ export default function App() {
 
   const [builderOpen, setBuilderOpen] = useState(false)
   const [compareOpen, setCompareOpen] = useState(false)
-  const [stopping, setStopping] = useState(false)
+  const [stoppingRun, setStoppingRun] = useState<string | null>(null)
+  const artifactReqId = useRef(0)
 
   const [artifactState, setArtifactState] = useState<{
     open: boolean
@@ -113,22 +117,23 @@ export default function App() {
     error: null,
   })
 
-  const [isDraggingInspector, setIsDraggingInspector] = useState(false)
-  const [fetchingWorkflow, setFetchingWorkflow] = useState(false)
+  const [dragging, setDragging] = useState<Pane | null>(null)
+  const [workflowStatus, setWorkflowStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+  // A cached snapshot can be displayed, but only a confirmed selection can act.
+  const canAct = workflowStatus === 'ready' && snapshot?.detail.node === selectedNode &&
+    (selectedRound === null || snapshot.number === selectedRound)
+  const canStop = canAct && ['running', 'queued'].includes(snapshot.run.status) &&
+    (!stoppingRun || stoppingRun === snapshot.run.id)
 
   const runsBusyRef = useRef(false)
   const wfReqIdRef = useRef(0)
   const wfBusyRef = useRef(false)
   const wfAbortRef = useRef<AbortController | null>(null)
   const wfCacheRef = useRef<Map<string, WorkflowSnapshot>>(new Map())
-  const dragRef = useRef<{ active: boolean; startX: number; startW: number }>({
-    active: false,
-    startX: 0,
-    startW: 344,
-  })
+  const mainRef = useRef<HTMLElement>(null)
+  const dragRef = useRef<{ pane: Pane; id: number; startX: number; startW: number; zoom: number } | null>(null)
 
   const t = UI_TEXT[locale]
-  const stepLabels = STEP_I18N[locale]
 
   useEffect(() => {
     let link = document.querySelector<HTMLLinkElement>("link[rel='icon']")
@@ -173,51 +178,65 @@ export default function App() {
     return () => window.clearInterval(id)
   }, [])
 
-  // Keyboard Left/Right arrow navigation across the 13 pipeline nodes
-  useEffect(() => {
-    const orderedNodes = (snapshot?.phases?.length ? snapshot.phases : DEFAULT_PHASES).flatMap(
-      (p) => p.nodes.map(([id]) => id),
-    )
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (builderOpen || compareOpen || artifactState.open) return
-      const tag = (e.target as HTMLElement | null)?.tagName
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
-      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
-      const idx = orderedNodes.indexOf(selectedNode)
-      if (idx === -1) return
-      const nextIdx =
-        e.key === 'ArrowRight'
-          ? (idx + 1) % orderedNodes.length
-          : (idx - 1 + orderedNodes.length) % orderedNodes.length
-      e.preventDefault()
-      setSelectedNode(orderedNodes[nextIdx])
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [snapshot, selectedNode, builderOpen, compareOpen, artifactState.open])
+  function resizePane(pane: Pane, value: number) {
+    const { min, max, initial } = PANES[pane]
+    // Stop a wide sidebar from pushing the workflow out of view.
+    const center = mainRef.current?.clientWidth
+    const limit = center ? Math.max(initial, widths[pane] + center - 420) : max
+    const width = Math.min(max, limit, Math.max(min, Math.round(value)))
+    setWidths((prev) => prev[pane] === width ? prev : { ...prev, [pane]: width })
+  }
 
-  useEffect(() => {
-    const onMove = (e: MouseEvent) => {
-      if (!dragRef.current.active) return
-      const dx = dragRef.current.startX - e.clientX
-      const next = Math.min(720, Math.max(300, dragRef.current.startW + dx))
-      setInspectorWidth(next)
-    }
-    const onUp = () => {
-      if (dragRef.current.active) {
-        dragRef.current.active = false
-        setIsDraggingInspector(false)
-        document.body.style.cursor = ''
-        document.body.style.userSelect = ''
-      }
-    }
-    window.addEventListener('mousemove', onMove)
-    window.addEventListener('mouseup', onUp)
-    return () => {
-      window.removeEventListener('mousemove', onMove)
-      window.removeEventListener('mouseup', onUp)
-    }
-  }, [])
+  function resizeHandle(pane: Pane) {
+    const left = pane === 'runs'
+    const direction = left ? 1 : -1
+    const hint = left ? t.resizeSidebarHint : t.resizeHint
+    const { initial, min, max } = PANES[pane]
+    return (
+      <div
+        role="separator"
+        tabIndex={0}
+        aria-label={hint}
+        aria-orientation="vertical"
+        aria-valuenow={widths[pane]}
+        aria-valuemin={min}
+        aria-valuemax={max}
+        title={`${hint} · ${locale === 'en' ? 'Double-click to reset' : '双击恢复默认宽度'}`}
+        className={`${left ? 'flex -mr-1.5' : 'hidden xl:flex'} relative z-10 w-1.5 items-center justify-center cursor-col-resize touch-none hover:bg-[var(--accent-soft)] transition-colors shrink-0 group`}
+        style={{ backgroundColor: dragging === pane ? 'var(--accent-soft)' : undefined }}
+        onPointerDown={(event) => {
+          if (event.button !== 0 || dragRef.current) return
+          event.currentTarget.setPointerCapture(event.pointerId)
+          // Pointer coordinates are in viewport pixels, widths in zoomed layout pixels.
+          const zoom = Number(getComputedStyle(document.getElementById('root')!).zoom) || 1
+          dragRef.current = { pane, id: event.pointerId, startX: event.clientX, startW: widths[pane], zoom }
+          setDragging(pane)
+        }}
+        onPointerMove={(event) => {
+          const drag = dragRef.current
+          if (drag?.pane !== pane || drag.id !== event.pointerId) return
+          resizePane(pane, drag.startW + direction * (event.clientX - drag.startX) / drag.zoom)
+        }}
+        onLostPointerCapture={(event) => {
+          if (dragRef.current?.id !== event.pointerId) return
+          dragRef.current = null
+          setDragging(null)
+        }}
+        onDoubleClick={() => resizePane(pane, initial)}
+        onKeyDown={(event) => {
+          if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+          event.preventDefault()
+          event.stopPropagation()
+          resizePane(pane, widths[pane] + direction * (event.key === 'ArrowRight' ? 10 : -10))
+        }}
+      >
+        <GripVertical
+          className={`w-3 h-3 transition-opacity ${dragging === pane ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
+          style={{ color: 'var(--accent)' }}
+        />
+      </div>
+    )
+  }
 
   // Independent lightweight runs list polling (never blocks round/node switches!)
   const refreshRuns = useCallback(async () => {
@@ -256,20 +275,14 @@ export default function App() {
       // A live poll must not supersede an unfinished foreground or polling request.
       if (options?.silent && wfBusyRef.current) return
       const cacheKey = `${targetRun}|${targetRound ?? 'latest'}|${targetNode}`
-      const cached = wfCacheRef.current.get(cacheKey)
-      if (cached && !options?.silent) {
-        setSnapshot(cached)
-      }
-
       if (!options?.silent) {
-        wfAbortRef.current?.abort()
         wfAbortRef.current = new AbortController()
+        setWorkflowStatus('loading')
+        const cached = wfCacheRef.current.get(cacheKey)
+        if (cached) setSnapshot(cached)
       }
       const reqId = ++wfReqIdRef.current
       wfBusyRef.current = true
-      if (!cached && !options?.silent) {
-        setFetchingWorkflow(true)
-      }
 
       try {
         const wf = await api.workflow(
@@ -278,6 +291,7 @@ export default function App() {
           targetRound,
           options?.silent ? undefined : wfAbortRef.current?.signal,
         )
+        if (reqId !== wfReqIdRef.current) return
         // Store under both requested key and resolved round number key
         wfCacheRef.current.set(cacheKey, wf)
         wfCacheRef.current.set(`${targetRun}|${wf.number}|${targetNode}`, wf)
@@ -285,19 +299,18 @@ export default function App() {
           const firstKey = wfCacheRef.current.keys().next().value
           if (firstKey) wfCacheRef.current.delete(firstKey)
         }
-        if (reqId === wfReqIdRef.current) {
-          setSnapshot(wf)
-          setErrorBanner('')
-        }
+        setSnapshot(wf)
+        setWorkflowStatus('ready')
+        setErrorBanner('')
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return
         if (reqId === wfReqIdRef.current) {
+          setWorkflowStatus('error')
           setErrorBanner(err instanceof Error ? err.message : String(err))
         }
       } finally {
         if (reqId === wfReqIdRef.current) {
           wfBusyRef.current = false
-          setFetchingWorkflow(false)
         }
       }
     },
@@ -307,6 +320,10 @@ export default function App() {
   // Immediate fetch when run, round, or node changes
   useEffect(() => {
     fetchWorkflow(selectedRun, selectedNode, selectedRound)
+    return () => {
+      wfAbortRef.current?.abort()
+      wfReqIdRef.current++
+    }
   }, [selectedRun, selectedNode, selectedRound, fetchWorkflow])
 
   // Background live poll for the currently viewed workflow (every 3s, silent)
@@ -345,31 +362,45 @@ export default function App() {
     }
   }, [selectedRun, selectedNode, snapshot?.rounds?.join(','), snapshot?.number])
 
+  const closeArtifact = () => {
+    artifactReqId.current++
+    setArtifactState((prev) => ({ ...prev, open: false }))
+  }
+
   const handleSelectRun = (runId: string) => {
+    setRunsOpen(false)
+    if (runId !== selectedRun) {
+      setWorkflowStatus('loading')
+      setErrorBanner('')
+      closeArtifact()
+    }
     setSelectedRun(runId)
     setSelectedRound(null)
     setSelectedNode('resolve_scope')
   }
 
   const handleStop = async () => {
-    if (!selectedRun || stopping) return
-    setStopping(true)
+    if (!canStop || stoppingRun) return
+    const selection = wfAbortRef.current?.signal
+    setStoppingRun(snapshot.run.id)
     try {
-      const res = await api.stop(selectedRun)
+      const res = await api.stop(snapshot.run.id)
+      if (selection?.aborted) return
       setErrorBanner(res.message)
       await Promise.all([
         refreshRuns(),
         fetchWorkflow(selectedRun, selectedNode, selectedRound, { silent: true }),
       ])
     } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : String(err))
+      if (!selection?.aborted) setErrorBanner(err instanceof Error ? err.message : String(err))
     } finally {
-      setStopping(false)
+      setStoppingRun(null)
     }
   }
 
   const handlePreviewArtifact = async (filePath: string) => {
-    if (!selectedRun) return
+    if (!canAct || !snapshot) return
+    const request = ++artifactReqId.current
     setArtifactState({
       open: true,
       filePath,
@@ -379,7 +410,8 @@ export default function App() {
       error: null,
     })
     try {
-      const res = await api.artifact(selectedRun, filePath)
+      const res = await api.artifact(snapshot.run.id, filePath)
+      if (request !== artifactReqId.current) return
       setArtifactState({
         open: true,
         filePath: res.path,
@@ -389,6 +421,7 @@ export default function App() {
         error: null,
       })
     } catch (err) {
+      if (request !== artifactReqId.current) return
       setArtifactState((prev) => ({
         ...prev,
         loading: false,
@@ -397,44 +430,40 @@ export default function App() {
     }
   }
 
-  const copyProtocol = async (proto: string) => {
-    try {
-      await navigator.clipboard.writeText(proto)
-      setCopiedProtocol(true)
-      setTimeout(() => setCopiedProtocol(false), 1600)
-    } catch {
-      // ignore
-    }
-  }
-
   const run = snapshot?.run
-  const timing = snapshot?.timing
-  const delta = run ? formatDelta(run.champion, run.baseline, run.direction) : null
-  const shortProtocol = formatProtocolShort(run?.protocol)
-  const evaluatedCount =
-    run?.summary?.candidate_experiments?.evaluated ??
-    snapshot?.trends.filter((tr) => tr.kind === 'formal' && tr.status === 'success').length ??
-    0
-  const plannedCount =
-    run?.summary?.candidate_experiments?.planned ?? run?.planned_rounds ?? 0
-
-  const elapsedEnd =
-    timing?.ended_at ?? (run?.status === 'running' ? nowSec : null)
-  const runElapsed =
-    typeof timing?.started_at === 'number' && typeof elapsedEnd === 'number'
-      ? formatDuration(elapsedEnd - timing.started_at)
-      : '—'
+  const sidebar = (
+    <RunSidebar
+      runs={runs}
+      selectedRunId={selectedRun}
+      onSelectRun={handleSelectRun}
+      collapsed={!narrow && sidebarCollapsed}
+      width={narrow ? '100%' : widths.runs}
+      onToggleCollapse={() => narrow ? setRunsOpen(false) : setSidebarCollapsed((c) => !c)}
+      onNewExperiment={() => {
+        setRunsOpen(false)
+        setBuilderOpen(true)
+      }}
+      locale={locale}
+    />
+  )
 
   return (
-    <div className="h-screen flex flex-col overflow-hidden">
-      {/* Frosted Translucent Top Instrument Bar */}
+    <div className="h-full flex flex-col overflow-hidden" style={dragging ? { cursor: 'col-resize', userSelect: 'none' } : undefined}>
+      {/* Workbench navigation */}
       <header
-        className="glass-bar h-14 px-4 sm:px-5 border-b flex items-center justify-between gap-3 shrink-0 z-20"
+        className="glass-bar h-14 px-3 sm:px-5 border-b flex items-center justify-between gap-2 shrink-0 z-20"
         style={{
           borderColor: 'var(--border-hairline)',
         }}
       >
-        <div className="flex items-center gap-3 min-w-0">
+        <div className="flex items-center gap-1 sm:gap-3 min-w-0">
+          {narrow && (
+            <button type="button" className="btn-quiet h-9 w-9 shrink-0 grid place-items-center rounded-lg"
+              onClick={() => setRunsOpen(true)} title={t.expandSidebar} aria-label={t.runsTitle}
+              aria-controls="runs-drawer" aria-haspopup="dialog" aria-expanded={runsOpen}>
+              <PanelLeftOpen className="size-4" />
+            </button>
+          )}
           <div className="flex items-center gap-2 shrink-0 select-none">
             <img
               src={foxLogo}
@@ -442,36 +471,22 @@ export default function App() {
               className="h-9 w-9 object-contain shrink-0"
             />
             <img
-              src={darkMode ? wordmarkWhite : wordmarkDark}
+              src={darkMode ? wordmarkWhite : wordmarkBrown}
               alt="OpenRSE"
-              className="h-[22px] w-auto object-contain translate-y-[1.5px] shrink-0"
+              className="hidden min-[550px]:block h-[22px] w-auto object-contain translate-y-[1.5px] shrink-0"
             />
           </div>
           <span
-            className="hidden sm:inline-block h-4 w-px shrink-0"
-            style={{ backgroundColor: 'var(--border-strong)' }}
+            className="hidden md:inline-block h-4 w-px shrink-0"
+            style={{ backgroundColor: 'var(--border-hairline)' }}
           />
-          <span
-            className="hidden sm:inline-block text-[10.5px] font-mono-num uppercase tracking-[0.14em] px-2 py-0.5 rounded-md border"
-            style={{
-              backgroundColor: 'var(--bg-subtle)',
-              borderColor: 'var(--border-hairline)',
-              color: 'var(--ink-muted)',
-            }}
-          >
+          <span className="hidden md:inline-block text-control text-[var(--ink-muted)]">
             {t.workbenchTag}
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
-          <span
-            className="hidden lg:inline-flex items-center gap-1.5 text-[12px] px-2.5 py-1 rounded-full border"
-            style={{
-              backgroundColor: 'var(--bg-subtle)',
-              borderColor: 'var(--border-hairline)',
-              color: 'var(--ink-secondary)',
-            }}
-          >
+        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+          <span className="hidden lg:inline-flex items-center gap-1.5 text-caption mr-2 text-[var(--ink-muted)]">
             <span
               className="w-1.5 h-1.5 rounded-full"
               style={{ backgroundColor: 'var(--status-success-dot)' }}
@@ -484,15 +499,11 @@ export default function App() {
             type="button"
             onClick={() => setLocale((prev) => (prev === 'en' ? 'zh' : 'en'))}
             title={t.switchLang}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[12px] font-medium transition-colors cursor-pointer"
-            style={{
-              backgroundColor: 'var(--bg-surface)',
-              borderColor: 'var(--border-hairline)',
-              color: 'var(--ink-secondary)',
-            }}
+            aria-label={t.switchLang}
+            className="btn-quiet h-9 inline-flex items-center gap-1.5 px-2 rounded-lg font-medium"
           >
-            <Languages className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-            <span>{locale === 'en' ? '中文' : 'EN'}</span>
+            <Languages className="w-4 h-4" />
+            <span className="hidden min-[440px]:inline">{locale === 'en' ? '中文' : 'EN'}</span>
           </button>
 
           {/* Theme Toggle */}
@@ -500,12 +511,7 @@ export default function App() {
             type="button"
             onClick={() => setDarkMode((v) => !v)}
             title={darkMode ? t.switchToLight : t.switchToDark}
-            className="p-2 rounded-lg border transition-colors cursor-pointer"
-            style={{
-              backgroundColor: 'var(--bg-surface)',
-              borderColor: 'var(--border-hairline)',
-              color: 'var(--ink-secondary)',
-            }}
+            className="btn-quiet h-9 w-9 inline-flex items-center justify-center rounded-lg"
           >
             {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
@@ -513,29 +519,28 @@ export default function App() {
           <button
             type="button"
             onClick={() => setCompareOpen(true)}
+            aria-controls="compare-runs"
+            aria-haspopup="dialog"
+            aria-label={t.compare}
+            title={t.compare}
             disabled={runs.length < 2}
-            className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-[13px] font-medium transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-            style={{
-              backgroundColor: 'var(--bg-surface)',
-              borderColor: 'var(--border-hairline)',
-              color: 'var(--ink-primary)',
-            }}
+            className="btn-pill h-9 inline-flex items-center gap-1.5 px-2 sm:px-3 rounded-lg font-medium"
           >
-            <GitCompareArrows className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
-            {t.compare}
+            <GitCompareArrows className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">{t.compare}</span>
           </button>
 
           <button
             type="button"
             onClick={() => setBuilderOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-[13px] font-semibold transition-opacity hover:opacity-90 cursor-pointer"
-            style={{
-              backgroundColor: 'var(--accent)',
-              color: 'var(--accent-fg)',
-            }}
+            aria-controls="experiment-builder"
+            aria-haspopup="dialog"
+            aria-label={t.newRun}
+            title={t.newRun}
+            className="btn-hot h-9 inline-flex items-center gap-1.5 px-2 sm:px-3.5 rounded-lg font-semibold"
           >
             <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-            {t.newRun}
+            <span className="hidden min-[380px]:inline">{t.newRun}</span>
           </button>
         </div>
       </header>
@@ -543,7 +548,7 @@ export default function App() {
       {/* Error / Notice Banner */}
       {errorBanner && (
         <div
-          className="px-5 py-2 border-b flex items-center justify-between gap-3 text-[13px] shrink-0"
+          className="px-5 py-2 border-b flex items-center justify-between gap-3 text-control shrink-0"
           style={{
             backgroundColor: 'var(--status-error-bg)',
             borderColor: 'var(--status-error-border)',
@@ -558,7 +563,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setErrorBanner('')}
-            className="text-[12px] underline shrink-0 cursor-pointer"
+            className="text-caption underline shrink-0 cursor-pointer"
           >
             {t.dismiss}
           </button>
@@ -568,27 +573,23 @@ export default function App() {
       {/* 3-Pane Workspace */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
         {/* Left Pane: Runs Registry */}
-        <RunSidebar
-          runs={runs}
-          selectedRunId={selectedRun}
-          onSelectRun={handleSelectRun}
-          collapsed={sidebarCollapsed}
-          onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
-          onNewExperiment={() => setBuilderOpen(true)}
-          locale={locale}
-        />
+        {!narrow && sidebar}
+        {!narrow && !sidebarCollapsed && resizeHandle('runs')}
 
         {/* Center Pane: Main Research Stage (centered architectural max-width prevents giant bloat when sidebars collapse) */}
-        <main className="flex-1 min-w-0 overflow-y-auto p-5 lg:p-6 relative">
-          {fetchingWorkflow && (
+        <main ref={mainRef} className="flex-1 min-w-0 overflow-y-auto p-3 sm:p-5 lg:p-6 relative">
+          {selectedRun && workflowStatus === 'loading' && (
             <div
               className="fixed top-14 left-0 right-0 h-[2px] z-30 pointer-events-none animate-pulse"
               style={{ backgroundColor: 'var(--accent)', opacity: 0.45 }}
             />
           )}
           <div className="max-w-[1220px] mx-auto w-full space-y-5">
-          {initialLoading && !snapshot ? (
-            <div className="space-y-4 animate-pulse pt-2">
+          {!snapshot && selectedRun && workflowStatus === 'error' ? (
+            <p className="text-body text-[var(--ink-secondary)]" role="status">{t.loadRunError}</p>
+          ) : !snapshot && (initialLoading || selectedRun) ? (
+            <div className="space-y-4 animate-pulse pt-2" role="status">
+              <span className="sr-only">{t.loadingRun}</span>
               <div className="h-7 w-2/3 rounded-lg" style={{ backgroundColor: 'var(--bg-hover)' }} />
               <div className="surface-card h-12 rounded-xl" />
               <div className="surface-card h-[340px] rounded-2xl" />
@@ -607,19 +608,18 @@ export default function App() {
                 <FlaskConical className="w-6 h-6" />
               </div>
               <h2
-                className="font-display text-[18px] font-semibold mb-1.5"
+                className="font-display text-title font-semibold mb-1.5"
                 style={{ color: 'var(--ink-primary)' }}
               >
                 {t.emptyTitle}
               </h2>
-              <p className="text-[13.5px] max-w-md mb-5" style={{ color: 'var(--ink-muted)' }}>
+              <p className="text-body max-w-md mb-5" style={{ color: 'var(--ink-muted)' }}>
                 {t.emptyDesc}
               </p>
               <button
                 type="button"
                 onClick={() => setBuilderOpen(true)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-[13.5px] font-semibold cursor-pointer"
-                style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
+                className="btn-hot inline-flex items-center gap-1.5 px-4 py-2 rounded-[11px] text-body font-semibold cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
                 {t.configureNew}
@@ -627,162 +627,37 @@ export default function App() {
             </div>
           ) : (
             <>
-              {/* Minimal Run Header + Unified Instrument Strip */}
-              <div className="space-y-2.5">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0 flex-1">
-                    <h2
-                      className="font-display text-[19px] sm:text-[20px] font-semibold leading-snug truncate"
-                      style={{ color: 'var(--ink-primary)' }}
-                      title={run.goal || run.task}
-                    >
-                      {run.goal || run.task}
-                    </h2>
+              <RunOverview
+                key={run.id}
+                snapshot={snapshot}
+                runs={runs}
+                locale={locale}
+                canAct={canAct}
+                nowSec={nowSec}
+              />
 
-                    <div
-                      className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1 text-[12px] font-mono-num"
-                      style={{ color: 'var(--ink-muted)' }}
-                    >
-                      <span style={{ color: 'var(--accent)', fontWeight: 600 }}>
-                        {run.mode === 'baseline_only' ? t.baselineOnly : run.task}
-                      </span>
-                      <span>·</span>
-                      <span title={run.model}>{run.model.replace(/^[^/]+\//, '')}</span>
-                      <span>·</span>
-                      <span className="truncate max-w-[200px]" title={run.id}>
-                        {run.id}
-                      </span>
-                      {run.protocol && (
-                        <button
-                          type="button"
-                          onClick={() => copyProtocol(run.protocol!)}
-                          title={`${shortProtocol || run.protocol} (click to copy full protocol)`}
-                          className="inline-flex items-center gap-1 ml-0.5 text-[11px] hover:text-[var(--accent)] transition-colors cursor-pointer"
-                          style={{ color: copiedProtocol ? 'var(--accent)' : 'var(--ink-muted)' }}
-                        >
-                          {copiedProtocol ? (
-                            <Check className="w-3 h-3" />
-                          ) : (
-                            <Shield className="w-3 h-3" />
-                          )}
-                          {copiedProtocol && <span>{t.copied}</span>}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  <StatusPill status={run.status} locale={locale} />
-                </div>
-
-                {/* Single Unified Slim KPI + Timing Instrument Bar */}
-                <div className="surface-card rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
-                  {/* Primary Metric */}
-                  <div className="flex items-center gap-2.5">
-                    <Gauge className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
-                    <div className="flex items-baseline gap-2">
-                      <span className="text-[11.5px]" style={{ color: 'var(--ink-muted)' }}>
-                        {run.metric}
-                      </span>
-                      <span
-                        className="text-[18px] font-mono-num font-bold tracking-tight"
-                        style={{ color: 'var(--ink-primary)' }}
-                      >
-                        {formatMetric(run.champion)}
-                      </span>
-                      {delta && !delta.neutral && (
-                        <span
-                          className="text-[11px] font-mono-num font-semibold px-1.5 py-0.5 rounded-md"
-                          style={{
-                            color: delta.positive
-                              ? 'var(--status-success-fg)'
-                              : 'var(--status-error-fg)',
-                            backgroundColor: delta.positive
-                              ? 'var(--status-success-bg)'
-                              : 'var(--status-error-bg)',
-                          }}
-                        >
-                          {delta.text}
-                        </span>
-                      )}
-                      <span className="text-[11.5px] font-mono-num" style={{ color: 'var(--ink-muted)' }}>
-                        ({t.baseline} {formatMetric(run.baseline, 4)})
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Secondary compact telemetry */}
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] font-mono-num">
-                    <span className="inline-flex items-center gap-1.5" title={`${(run.budget?.tokens || 0).toLocaleString()} tokens`}>
-                      <Cpu className="w-3.5 h-3.5" style={{ color: 'var(--ink-muted)' }} />
-                      <strong style={{ color: 'var(--ink-primary)' }}>{(run.budget?.calls || 0).toLocaleString()}</strong>
-                      <span className="font-sans text-[11.5px]" style={{ color: 'var(--ink-muted)' }}>
-                        {locale === 'en' ? 'calls' : '次调用'}
-                      </span>
-                    </span>
-
-                    <span className="inline-flex items-center gap-1.5">
-                      <FlaskConical className="w-3.5 h-3.5" style={{ color: 'var(--ink-muted)' }} />
-                      <strong style={{ color: 'var(--ink-primary)' }}>{evaluatedCount}/{plannedCount}</strong>
-                      <span className="font-sans text-[11.5px]" style={{ color: 'var(--ink-muted)' }}>
-                        {locale === 'en' ? 'evals' : '评测'}
-                      </span>
-                    </span>
-
-                    <span className="inline-flex items-center gap-1.5" title={`${t.localTime} ${LOCAL_CLOCK.format(nowSec * 1000)}`}>
-                      <Clock className="w-3.5 h-3.5" style={{ color: 'var(--ink-muted)' }} />
-                      <strong style={{ color: 'var(--ink-primary)' }}>{runElapsed}</strong>
-                    </span>
-
-                    {timing?.step && (
-                      <span
-                        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px]"
-                        style={{
-                          backgroundColor: 'var(--status-running-bg)',
-                          color: 'var(--status-running-fg)',
-                        }}
-                      >
-                        <span
-                          className="w-1.5 h-1.5 rounded-full dot-running"
-                          style={{ backgroundColor: 'var(--status-running-dot)' }}
-                        />
-                        {stepLabels[timing.step.name] || timing.step.name} ·{' '}
-                        {formatDuration(nowSec - timing.step.started_at)}
-                      </span>
-                    )}
-
-                    {timing?.training && (
-                      <span className="text-[11.5px]" style={{ color: 'var(--accent)' }}>
-                        {typeof timing.training.max_epochs === 'number'
-                          ? `${timing.training.completed_epochs}/${timing.training.max_epochs} ep`
-                          : `${timing.training.completed_epochs} ep`}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {/* HERO: 3-Phase x 13-Step Luminous Constellation Chain */}
+              {/* Three-phase research workflow */}
               <PipelineStage
                 phases={snapshot.phases}
                 statuses={snapshot.statuses}
                 selectedNode={selectedNode}
-                onSelectNode={(id) => setSelectedNode(id)}
+                onSelectNode={setSelectedNode}
                 rounds={snapshot.rounds}
                 currentRound={snapshot.number}
                 onSelectRound={(r) => setSelectedRound(r)}
-                canStop={['running', 'queued'].includes(run.status)}
+                canStop={canStop}
                 onStop={handleStop}
-                stopping={stopping}
+                stopping={stoppingRun === run.id}
                 locale={locale}
                 darkMode={darkMode}
-                trends={snapshot.trends}
-                metric={run.metric}
+                roundScore={getRoundScore(snapshot)}
                 direction={run.direction}
                 baseline={run.baseline}
-                champion={run.champion}
               />
 
               {/* Validation Metric Trajectory + Candidate Table (click points to jump rounds!) */}
               <MetricTrajectory
+                key={run.id}
                 trends={snapshot.trends}
                 metric={run.metric}
                 direction={run.direction}
@@ -812,41 +687,22 @@ export default function App() {
         </main>
 
         {/* Resizable Drag Handle + Collapsible Right Pane: Step Inspector */}
+        {!snapshot && selectedRun && (
+          <div
+            aria-hidden="true"
+            className="glass-rail hidden xl:block h-full shrink-0 border-l border-[var(--border-hairline)]"
+            style={{ width: inspectorCollapsed ? '48px' : widths.inspector }}
+          />
+        )}
         {snapshot && (
           <>
-            {!inspectorCollapsed && (
-              <div
-                className="hidden xl:flex w-1.5 items-center justify-center cursor-col-resize hover:bg-[var(--accent-soft)] transition-colors shrink-0 group"
-                style={{
-                  backgroundColor: isDraggingInspector ? 'var(--accent-soft)' : undefined,
-                }}
-                onMouseDown={(e) => {
-                  dragRef.current = {
-                    active: true,
-                    startX: e.clientX,
-                    startW: inspectorWidth,
-                  }
-                  setIsDraggingInspector(true)
-                  document.body.style.cursor = 'col-resize'
-                  document.body.style.userSelect = 'none'
-                }}
-                onDoubleClick={() => setInspectorWidth(344)}
-                title={`${t.resizeHint} · ${locale === 'en' ? 'Double-click to reset' : '双击恢复默认宽度'}`}
-              >
-                <GripVertical
-                  className={`w-3 h-3 transition-opacity ${
-                    isDraggingInspector ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
-                  }`}
-                  style={{ color: 'var(--accent)' }}
-                />
-              </div>
-            )}
+            {!inspectorCollapsed && resizeHandle('inspector')}
 
             <div
               className={`hidden xl:block h-full shrink-0 ${
-                isDraggingInspector ? '' : 'transition-[width] duration-200'
+                dragging === 'inspector' ? '' : 'transition-[width] duration-200'
               }`}
-              style={{ width: inspectorCollapsed ? '48px' : `${inspectorWidth}px` }}
+              style={{ width: inspectorCollapsed ? '48px' : `${widths.inspector}px` }}
             >
               <StepInspector
                 snapshot={snapshot}
@@ -863,25 +719,31 @@ export default function App() {
       </div>
 
       {/* Drawers & Modals */}
-      <ExperimentBuilder
-        open={builderOpen}
-        onClose={() => setBuilderOpen(false)}
-        onStarted={(runId) => {
-          setSelectedRun(runId)
-          setSelectedRound(null)
-          setSelectedNode('resolve_scope')
-          refreshRuns()
-        }}
-        locale={locale}
-      />
+      {narrow && runsOpen && (
+        <WorkbenchDialog id="runs-drawer" title={t.runsTitle} locale={locale}
+          onClose={() => setRunsOpen(false)} ownHeader>
+          {sidebar}
+        </WorkbenchDialog>
+      )}
+      {builderOpen && (
+        <ExperimentBuilder
+          onClose={() => setBuilderOpen(false)}
+          onStarted={(runId) => {
+            handleSelectRun(runId)
+            refreshRuns()
+          }}
+          locale={locale}
+        />
+      )}
 
-      <CompareModal
-        open={compareOpen}
-        runs={runs}
-        initialA={selectedRun}
-        onClose={() => setCompareOpen(false)}
-        locale={locale}
-      />
+      {compareOpen && (
+        <CompareModal
+          runs={runs}
+          initialA={selectedRun}
+          onClose={() => setCompareOpen(false)}
+          locale={locale}
+        />
+      )}
 
       <ArtifactModal
         open={artifactState.open}
@@ -890,7 +752,7 @@ export default function App() {
         partial={artifactState.partial}
         loading={artifactState.loading}
         error={artifactState.error}
-        onClose={() => setArtifactState((prev) => ({ ...prev, open: false }))}
+        onClose={closeArtifact}
         locale={locale}
       />
     </div>

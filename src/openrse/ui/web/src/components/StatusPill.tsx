@@ -56,7 +56,7 @@ export function StatusPill({ status, locale, compact = false }: StatusPillProps)
   return (
     <span
       className={`inline-flex items-center gap-1.5 rounded-full border font-medium whitespace-nowrap ${
-        compact ? 'px-2 py-0.5 text-[11px]' : 'px-2.5 py-0.5 text-[12px]'
+        compact ? 'px-2 py-0.5 text-caption' : 'px-2.5 py-0.5 text-control'
       }`}
       style={{
         color: tone.fg,

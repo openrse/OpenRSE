@@ -104,13 +104,25 @@ The first run fetches [pinned code and public data](THIRD_PARTY.md), prepares HS
 openrse ui --port 8517
 ```
 
-Open [127.0.0.1:8517](http://127.0.0.1:8517) from the same machine. The prebuilt UI supports English and Chinese. Select **New Run** to choose a task, configure the 13 steps, set the model and budget, and run **Preflight** before launching.
+Open [127.0.0.1:8517](http://127.0.0.1:8517) on the same machine. The prebuilt workbench supports English and Chinese, light and dark themes, and resizable side panels. No Node.js installation is needed to use it.
 
-[![IntSR in the workbench. The trajectory rises from 0.038878 to 0.042876 while the inspector marks the hypothesis inconclusive.](assets/readme/workbench.png)](assets/readme/workbench.png)
+1. **Start a study.** Select **New Run**, choose a task and goal, then open **Methods** to configure individual steps. Set **Budget & model** and click **Preflight** to check the configuration. **Launch run** starts the experiment.
+2. **Trace a result.** Click a point on the validation curve to open that round. Select a step to inspect its output, input, events and files. **Show probes** reveals short trials when available. Only the baseline and formal trials count toward the best score.
+3. **Compare runs.** Select **Compare** and choose two runs. The workbench overlays their curves only when the evaluation protocol, metric and optimization direction match.
 
-The IntSR run above improved its validation score. The step inspector still marks the hypothesis **inconclusive**. Open a step to see its inputs, outputs, events and files. Use **Compare** to check protocol compatibility before overlaying two runs.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/workbench-en-dark.png">
+  <img src="assets/readme/workbench-en-light.png" alt="IntSR round 2. All 13 steps completed. Macro NDCG@10 rose from 0.038878 through 0.040694 to 0.042876.">
+</picture>
 
-[View the experiment builder, generated checks and side-by-side comparison](assets/readme/workbench-tour.png)
+The pipeline and curve above use a recorded IntSR run. Macro NDCG@10 improved from **0.038878** to **0.042876**. Step 10 still marked the proposed explanation **inconclusive**.
+
+<details>
+<summary>Full screenshots from the previous UI</summary>
+
+[Run overview and step inspector](assets/readme/workbench.png) · [Experiment setup, generated checks and comparison](assets/readme/workbench-tour.png)
+
+</details>
 
 ## Six tasks
 

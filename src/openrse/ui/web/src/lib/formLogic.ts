@@ -56,6 +56,14 @@ export interface TaskLike {
   }
 }
 
+function readObject(text: string): Record<string, unknown> {
+  const value: unknown = JSON.parse(text || '{}')
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new SyntaxError('Expected a JSON object')
+  }
+  return value as Record<string, unknown>
+}
+
 export function selectedLeaves<T extends CatalogMethodLike>(
   step: string,
   methodSelections: Record<string, string | string[]>,
@@ -84,7 +92,7 @@ export function isMethodDisabled(
 ): boolean {
   let definition: Record<string, unknown> = {}
   try {
-    definition = JSON.parse(definitionJson || '{}')
+    definition = readObject(definitionJson)
   } catch {
     definition = {}
   }
@@ -113,14 +121,8 @@ export interface BuildPayloadArgs {
 }
 
 export function buildSetupPayload(args: BuildPayloadArgs): Record<string, unknown> {
-  let definition: Record<string, unknown>
-  let researchInputs: Record<string, unknown>
-  try {
-    definition = JSON.parse(args.definitionText || '{}')
-    researchInputs = JSON.parse(args.researchInputsText || '{}')
-  } catch {
-    throw new Error('请检查任务定义和研究输入的 JSON 格式')
-  }
+  const definition = readObject(args.definitionText)
+  const researchInputs = readObject(args.researchInputsText)
 
   definition.executor = args.executor
 

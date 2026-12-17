@@ -1,486 +1,276 @@
-import { useEffect, useMemo, useState } from 'react'
-import { X, GitCompareArrows, CheckCircle2, AlertTriangle } from 'lucide-react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { ArrowLeftRight, AlertTriangle, CheckCircle2, LoaderCircle } from 'lucide-react'
 import type { CompareResponse, RunSummary, TrendPoint } from '../types'
 import { api } from '../lib/api'
 import { formatDelta, formatMetric } from '../lib/constants'
-import { UI_TEXT, formatProtocolShort, type Locale } from '../lib/i18n'
+import { UI_TEXT, formatProtocolShort, metricLabel, type Locale } from '../lib/i18n'
+import { ComparisonPlot } from './ComparisonPlot'
 import { StatusPill } from './StatusPill'
+import { WorkbenchDialog } from './WorkbenchDialog'
 
 interface CompareModalProps {
-  open: boolean
   runs: RunSummary[]
   initialA: string
   onClose: () => void
   locale: Locale
 }
 
-function DualTrajectoryOverlay({
-  trendsA,
-  trendsB,
-  metric,
-  labelA,
-  labelB,
-}: {
-  trendsA: TrendPoint[]
-  trendsB: TrendPoint[]
-  metric: string
-  labelA: string
-  labelB: string
-}) {
-  const ptsA = useMemo(
-    () =>
-      trendsA
-        .filter((p) => p.kind !== 'probe' && typeof p.metrics?.[metric] === 'number')
-        .sort((a, b) => a.round - b.round),
-    [trendsA, metric],
+function matches(a: RunSummary, b: RunSummary) {
+  return !!a.protocol && !!a.metric && ['min', 'max'].includes(a.direction)
+    && a.protocol === b.protocol && a.metric === b.metric && a.direction === b.direction
+}
+
+function defaultPair(runs: RunSummary[], initial: string) {
+  const a = runs.find(r => r.id === initial) || runs[0]
+  const others = runs.filter(r => r.id !== a?.id)
+  const b = others.find(r => matches(a, r) && r.task === a.task)
+    || others.find(r => matches(a, r)) || others[0]
+  return { a: a?.id || '', b: b?.id || '' }
+}
+
+function optionName(run: RunSummary) {
+  const parts = run.id.split(/[\\/]/)
+  const leaf = parts.pop()
+  return [leaf, run.task, parts.join('/')].filter(Boolean).join(' · ')
+}
+
+// Protocols often share the readable prefix and differ only in a later hash.
+function protocolLabel(id: string, other?: string) {
+  const label = formatProtocolShort(id)
+  if (!other || id === other || label !== formatProtocolShort(other)) return label
+  const parts = id.split('/')
+  const peers = other.split('/')
+  const index = parts.findIndex((part, i) => part !== peers[i])
+  if (index < 0) return label
+  const part = parts[index]
+  const peer = peers[index] || ''
+  let start = 0
+  while (start < part.length && part[start] === peer[start]) start++
+  const from = start < 16 ? 0 : start - 3
+  const end = from + 18
+  return `${label} · ${from ? '…' : ''}${part.slice(from, end)}${part.length > end ? '…' : ''}`
+}
+
+function deltaLabel(delta: ReturnType<typeof formatDelta>) {
+  if (!delta) return '—'
+  const tone = delta.neutral ? 'var(--ink-muted)' :
+    delta.positive ? 'var(--status-success-fg)' : 'var(--status-error-fg)'
+  return <span className="font-mono-num" style={{ color: tone }}>{delta.text}</span>
+}
+
+type ComparisonData = CompareResponse & { trends?: TrendPoint[][] | null }
+
+function ComparisonDetails({ result, locale }: { result: ComparisonData; locale: Locale }) {
+  const t = UI_TEXT[locale]
+  const [a, b] = result.runs
+  const comparable = result.comparable && matches(a, b)
+  const diff = comparable && formatDelta(b.champion, a.champion, a.direction)
+  const fields = ['protocol', 'metric', 'direction'] as const
+  const different = fields.some(key => a[key] !== b[key])
+  const direction = (run: RunSummary) =>
+    run.direction === 'min' ? t.lowerBetter : run.direction === 'max' ? t.higherBetter : '—'
+
+  const row = (label: string, render: (r: RunSummary) => ReactNode, highlight = false) => (
+    <tr className={highlight ? 'mismatch' : undefined}>
+      <th scope="row">{label}</th>
+      <td>{render(a)}</td>
+      <td>{render(b)}</td>
+    </tr>
   )
-  const ptsB = useMemo(
-    () =>
-      trendsB
-        .filter((p) => p.kind !== 'probe' && typeof p.metrics?.[metric] === 'number')
-        .sort((a, b) => a.round - b.round),
-    [trendsB, metric],
-  )
-
-  const chart = useMemo(() => {
-    const W = 620
-    const H = 156
-    const padL = 58
-    const padR = 24
-    const padT = 22
-    const padB = 28
-
-    const allPts = [...ptsA, ...ptsB]
-    if (allPts.length === 0) return null
-
-    const vals = allPts.map((p) => p.metrics[metric] as number)
-    const rounds = Array.from(new Set(allPts.map((p) => p.round))).sort((a, b) => a - b)
-    const maxR = Math.max(...rounds, 1)
-
-    const minV = Math.min(...vals)
-    const maxV = Math.max(...vals)
-    const rawSpan = maxV - minV
-    const padV = rawSpan > 0 ? rawSpan * 0.2 : Math.abs(maxV) * 0.05 || 0.05
-    const low = minV - padV
-    const high = maxV + padV
-    const span = high - low || 1
-
-    const plotW = W - padL - padR
-    const plotH = H - padT - padB
-    const xForR = (r: number) => (maxR === 0 ? padL + plotW / 2 : padL + (r / maxR) * plotW)
-    const yForV = (v: number) => padT + plotH - ((v - low) / span) * plotH
-
-    const coordsA = ptsA.map((p) => ({
-      x: xForR(p.round),
-      y: yForV(p.metrics[metric] as number),
-      val: p.metrics[metric] as number,
-      round: p.round,
-    }))
-    const coordsB = ptsB.map((p) => ({
-      x: xForR(p.round),
-      y: yForV(p.metrics[metric] as number),
-      val: p.metrics[metric] as number,
-      round: p.round,
-    }))
-
-    const ticks = [0, 0.5, 1].map((t) => {
-      const v = low + t * span
-      return { y: yForV(v), label: v.toFixed(4) }
-    })
-
-    return { W, H, padL, padR, padT, padB, coordsA, coordsB, ticks, rounds, xForR }
-  }, [ptsA, ptsB, metric])
-
-  if (!chart) return null
-
   return (
-    <div
-      className="rounded-xl border p-3.5"
-      style={{
-        backgroundColor: 'var(--bg-subtle)',
-        borderColor: 'var(--border-hairline)',
-      }}
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-2 text-[11.5px]">
-        <span className="font-semibold" style={{ color: 'var(--ink-secondary)' }}>
-          Trajectory Overlay · <code className="font-mono-num">{metric}</code>
-        </span>
-        <div className="flex items-center gap-4 font-mono-num">
-          <span className="inline-flex items-center gap-1.5" style={{ color: 'var(--ink-primary)' }}>
-            <span className="w-3 h-0.5 rounded-full" style={{ backgroundColor: 'var(--ink-primary)' }} />
-            A: {labelA}
+    <>
+      <div role="status" className="comparison-verdict">
+        {comparable ? (
+          <>
+            <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="inline-flex items-center gap-1.5 text-[var(--status-success-fg)]">
+                <CheckCircle2 className="size-4 shrink-0" />{t.comparableYes}
+              </span>
+              <span>{metricLabel(a.metric)} · {direction(a)}</span>
+            </span>
+            {diff && <span>{t.compareDiff} (B − A) <strong>{deltaLabel(diff)}</strong></span>}
+          </>
+        ) : (
+          <span className="flex items-center gap-2 text-[var(--status-running-fg)]">
+            <AlertTriangle className="size-4 shrink-0" />{different ? t.comparableNo : t.unverifiedPair}
           </span>
-          <span className="inline-flex items-center gap-1.5" style={{ color: '#e05231' }}>
-            <span className="w-3 h-0.5 rounded-full bg-[#e05231]" />
-            B: {labelB}
-          </span>
-        </div>
+        )}
       </div>
-
-      <svg viewBox={`0 0 ${chart.W} ${chart.H}`} className="w-full h-[148px] block select-none">
-        {chart.ticks.map((tk, i) => (
-          <g key={i}>
-            <line
-              x1={chart.padL}
-              x2={chart.W - chart.padR}
-              y1={tk.y}
-              y2={tk.y}
-              stroke="var(--border-hairline)"
-              strokeWidth="1"
-            />
-            <text
-              x={chart.padL - 8}
-              y={tk.y + 3.5}
-              textAnchor="end"
-              fontSize="10"
-              className="font-mono-num"
-              fill="var(--ink-muted)"
-            >
-              {tk.label}
-            </text>
-          </g>
-        ))}
-
-        {chart.rounds.map((r) => (
-          <text
-            key={r}
-            x={chart.xForR(r)}
-            y={chart.H - 8}
-            textAnchor="middle"
-            fontSize="10"
-            className="font-mono-num"
-            fill="var(--ink-muted)"
-          >
-            {r === 0 ? 'Base' : `R${r}`}
-          </text>
-        ))}
-
-        {chart.coordsA.length > 1 && (
-          <polyline
-            points={chart.coordsA.map((c) => `${c.x},${c.y}`).join(' ')}
-            fill="none"
-            stroke="var(--ink-primary)"
-            strokeWidth="2.2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
+      <table className="comparison-table">
+        <thead>
+          <tr>
+            <th scope="col">{t.dimCol}</th>
+            <th scope="col">{t.studyA}</th>
+            <th scope="col">{t.studyB}</th>
+          </tr>
+        </thead>
+        {!comparable && (
+          <tbody>
+            {row(t.dimMetric, r => metricLabel(r.metric) || '—', a.metric !== b.metric)}
+            {row(t.dimDirection, direction, a.direction !== b.direction)}
+          </tbody>
         )}
-
-        {chart.coordsB.length > 1 && (
-          <polyline
-            points={chart.coordsB.map((c) => `${c.x},${c.y}`).join(' ')}
-            fill="none"
-            stroke="#e05231"
-            strokeWidth="2.2"
-            strokeDasharray="5 3"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        )}
-
-        {chart.coordsA.map((c) => (
-          <g key={`a-${c.round}`}>
-            <circle cx={c.x} cy={c.y} r="4" fill="var(--ink-primary)" />
-            <title>{`A (${c.round === 0 ? 'Base' : `R${c.round}`}): ${c.val.toFixed(6)}`}</title>
-          </g>
-        ))}
-
-        {chart.coordsB.map((c) => (
-          <g key={`b-${c.round}`}>
-            <circle
-              cx={c.x}
-              cy={c.y}
-              r="4"
-              fill="var(--bg-surface-solid)"
-              stroke="#e05231"
-              strokeWidth="2.2"
-            />
-            <title>{`B (${c.round === 0 ? 'Base' : `R${c.round}`}): ${c.val.toFixed(6)}`}</title>
-          </g>
-        ))}
-      </svg>
-    </div>
+        <tbody className="comparison-scores">
+          {row(t.dimBest, r => <strong>{formatMetric(r.champion)}</strong>)}
+          {row(t.dimBaseline, r => <span>{formatMetric(r.baseline)}</span>)}
+          {row(t.colDelta, r => <span>{deltaLabel(formatDelta(r.champion, r.baseline, r.direction))}</span>)}
+        </tbody>
+        <tbody>
+          {row(t.dimTaskStatus, r => (
+            <div className="flex flex-wrap gap-x-2 gap-y-1 items-center">
+              {r.task} <StatusPill status={r.status} compact locale={locale} />
+            </div>
+          ))}
+          {comparable && result.trends && (
+            <tr><td colSpan={3} className="plot-cell"><ComparisonPlot trends={result.trends} run={a} locale={locale} /></td></tr>
+          )}
+          {row(t.dimProtocol, r => r.protocol ? (
+            <details className="text-caption">
+              <summary className="cursor-pointer" title={r.protocol}>
+                {protocolLabel(r.protocol, r === a ? b.protocol : a.protocol)}
+              </summary>
+              <code className="block mt-1">{r.protocol}</code>
+            </details>
+          ) : t.unverified, a.protocol !== b.protocol)}
+          {row(t.dimModel, r => <span title={r.model}>{r.model?.replace(/^[^/]+\//, '') || '—'}</span>)}
+          {row(t.dimCalls, r => (
+            <span className="tabular-nums">
+              {r.budget?.calls?.toLocaleString() ?? '—'}
+              {r.budget?.tokens != null && <span className="dialog-hint"> · {r.budget.tokens.toLocaleString()} tokens</span>}
+            </span>
+          ))}
+          {row(t.dimRunId, r => <code className="text-caption">{r.id}</code>)}
+        </tbody>
+      </table>
+    </>
   )
 }
 
-export function CompareModal({ open, runs, initialA, onClose, locale }: CompareModalProps) {
-  const [runA, setRunA] = useState(initialA)
-  const [runB, setRunB] = useState('')
-  const [result, setResult] = useState<CompareResponse | null>(null)
-  const [trendsPair, setTrendsPair] = useState<{ a: TrendPoint[]; b: TrendPoint[] }>({
-    a: [],
-    b: [],
-  })
-  const [error, setError] = useState<string | null>(null)
-  const [loading, setLoading] = useState(false)
+// The selection key remounts this panel on pair changes, never on background list refreshes.
+function Comparison({ a, b, revision, locale }: { a: string; b: string; revision: string; locale: Locale }) {
+  const [result, setResult] = useState<ComparisonData | null>(null)
+  const [error, setError] = useState('')
+  const [pending, setPending] = useState(true)
+  const [request, setRequest] = useState({ revision })
   const t = UI_TEXT[locale]
 
+  // Coalesce updates from /api/runs so a slow comparison can finish even during a busy run.
   useEffect(() => {
-    if (!open) return
-    const first = initialA || runs[0]?.id || ''
-    const second = runs.find((r) => r.id !== first)?.id || first
-    setRunA(first)
-    setRunB(second)
-  }, [open, initialA, runs])
+    if (!pending && request.revision !== revision) setRequest({ revision })
+  }, [pending, request, revision])
 
   useEffect(() => {
-    if (!open || !runA || !runB) return
-    let cancelled = false
-    setLoading(true)
-    setError(null)
-    Promise.all([
-      api.compare(runA, runB),
-      api.workflow(runA, 'resolve_scope', null).catch(() => null),
-      api.workflow(runB, 'resolve_scope', null).catch(() => null),
-    ])
-      .then(([res, wfA, wfB]) => {
-        if (cancelled) return
-        setResult(res)
-        setTrendsPair({
-          a: wfA?.trends || [],
-          b: wfB?.trends || [],
-        })
-      })
-      .catch((err) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : String(err))
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
-    return () => {
-      cancelled = true
+    const controller = new AbortController()
+    const { signal } = controller
+    setPending(true)
+    async function load() {
+      let pair: CompareResponse | undefined
+      try {
+        pair = await api.compare(a, b)
+        if (signal.aborted) return
+        if (pair.comparable && matches(pair.runs[0], pair.runs[1])) {
+          const snapshots = await Promise.all([a, b].map(id => api.workflow(id, 'resolve_scope', null, signal)))
+          if (signal.aborted) return
+          // Take each score and its measurements from the same workflow read.
+          setResult({ comparable: true, runs: snapshots.map(s => s.run), trends: snapshots.map(s => s.trends) })
+        } else {
+          setResult(pair)
+        }
+        setError('')
+      } catch (err) {
+        if (signal.aborted) return
+        const summary = pair
+        if (summary) setResult(previous => previous ?? { ...summary, trends: null })
+        setError(err instanceof Error ? err.message : String(err))
+      } finally {
+        if (!signal.aborted) setPending(false)
+      }
     }
-  }, [open, runA, runB])
+    void load()
+    return () => controller.abort()
+  }, [a, b, request])
 
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open, onClose])
-
-  if (!open) return null
-
+  if (!result && !error) return (
+    <div role="status" className="dialog-placeholder">
+      <LoaderCircle className="size-4 motion-safe:animate-spin" />{t.comparing}
+    </div>
+  )
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-[3px]"
-      onClick={onClose}
-    >
-      <div
-        className="modal-surface w-full max-w-3xl max-h-[90vh] rounded-2xl flex flex-col overflow-hidden animate-fade-in"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div
-          className="px-5 py-4 border-b flex items-center justify-between shrink-0"
-          style={{
-            backgroundColor: 'var(--bg-subtle)',
-            borderColor: 'var(--border-hairline)',
-          }}
-        >
-          <div className="flex items-center gap-2.5">
-            <GitCompareArrows className="w-4 h-4" style={{ color: 'var(--accent)' }} />
-            <div>
-              <h2 className="font-display text-[16px] font-semibold" style={{ color: 'var(--ink-primary)' }}>
-                {t.compareTitle}
-              </h2>
-              <p className="text-[12px]" style={{ color: 'var(--ink-muted)' }}>
-                {t.compareSubtitle}
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-lg border cursor-pointer"
-            style={{
-              backgroundColor: 'var(--bg-surface-solid)',
-              borderColor: 'var(--border-hairline)',
-              color: 'var(--ink-secondary)',
-            }}
-            aria-label="Close comparison"
-          >
-            <X className="w-4 h-4" />
+    <>
+      {error && (
+        <div role="alert" className={result ? 'flex items-center gap-2 mb-2 dialog-hint' : 'dialog-placeholder flex-col'}>
+          <span className="text-[var(--status-error-fg)]">
+            {!result ? error : result.trends === null ? t.errorTrends : t.compareRefreshFailed}
+          </span>
+          <button className="btn-pill px-3 py-1 rounded-lg" disabled={pending} onClick={() => setRequest({ revision })}>
+            {pending ? t.comparing : t.retry}
           </button>
         </div>
+      )}
+      {result && <ComparisonDetails result={result} locale={locale} />}
+    </>
+  )
+}
 
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {[
-              { label: t.studyA, value: runA, setter: setRunA },
-              { label: t.studyB, value: runB, setter: setRunB },
-            ].map(({ label, value, setter }) => (
-              <label key={label} className="block">
-                <span
-                  className="block text-[11.5px] font-semibold uppercase tracking-wider mb-1.5"
-                  style={{ color: 'var(--ink-muted)' }}
-                >
-                  {label}
-                </span>
-                <select
-                  value={value}
-                  onChange={(e) => setter(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border text-[12.5px] font-mono-num outline-none"
-                  style={{
-                    backgroundColor: 'var(--bg-subtle)',
-                    borderColor: 'var(--border-hairline)',
-                    color: 'var(--ink-primary)',
-                  }}
-                >
-                  {runs.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.task} · {r.id}
-                    </option>
-                  ))}
-                </select>
-              </label>
+export function CompareModal({ runs, initialA, onClose, locale }: CompareModalProps) {
+  const t = UI_TEXT[locale]
+  const [selection, setSelection] = useState(() => defaultPair(runs, initialA))
+  const { a, b } = selection
+  const groups = useMemo(() => {
+    const byTask = new Map<string, RunSummary[]>()
+    for (const run of runs) {
+      if (!byTask.has(run.task)) byTask.set(run.task, [])
+      byTask.get(run.task)!.push(run)
+    }
+    return [...byTask.entries()]
+  }, [runs])
+  const runA = runs.find(r => r.id === a)
+  const runB = runs.find(r => r.id === b)
+  const valid = a !== b && !!runA && !!runB
+  const revision = JSON.stringify([runA, runB].map(r => r && [
+    r.updated_at, r.status, r.champion, r.baseline, r.budget?.calls, r.budget?.tokens, r.protocol, r.metric, r.direction,
+  ]))
+  useEffect(() => {
+    if (!valid && runs.length >= 2) setSelection(defaultPair(runs, a))
+  }, [a, runs, valid])
+
+  const picker = (side: 'a' | 'b') => (
+    <label className="min-w-0">
+      <span className="dialog-label">
+        <span aria-hidden="true" className={`series-key series-${side}`} />
+        {side === 'a' ? t.studyA : t.studyB}
+      </span>
+      <select id={`compare-${side}`} className="dialog-input" value={selection[side]} title={selection[side]}
+        onChange={event => setSelection({ ...selection, [side]: event.target.value })}>
+        {groups.map(([task, items]) => (
+          <optgroup label={task} key={task}>
+            {items.map(run => (
+              <option key={run.id} value={run.id} disabled={run.id === (side === 'a' ? b : a)}>
+                {optionName(run)}
+              </option>
             ))}
+          </optgroup>
+        ))}
+      </select>
+    </label>
+  )
+  return (
+    <WorkbenchDialog id="compare-runs" title={t.compareTitle} locale={locale} onClose={onClose}>
+      {valid ? (
+        <>
+          <div className="compare-selection">
+            {picker('a')}
+            <button type="button" id="swap-runs" className="btn-quiet rounded-lg p-2.5"
+              aria-label={t.swapRuns} title={t.swapRuns} onClick={() => setSelection({ a: b, b: a })}>
+              <ArrowLeftRight className="size-4" />
+            </button>
+            {picker('b')}
           </div>
-
-          {loading ? (
-            <div className="py-10 text-center text-[13px]" style={{ color: 'var(--ink-muted)' }}>
-              {t.comparing}
-            </div>
-          ) : error ? (
-            <div
-              className="p-3.5 rounded-xl border text-[13px]"
-              style={{
-                backgroundColor: 'var(--status-error-bg)',
-                borderColor: 'var(--status-error-border)',
-                color: 'var(--status-error-fg)',
-              }}
-            >
-              {error}
-            </div>
-          ) : result ? (
-            <div className="space-y-3.5">
-              <div
-                className="px-3.5 py-2.5 rounded-xl border flex items-center gap-2 text-[13px] font-medium"
-                style={{
-                  backgroundColor: result.comparable
-                    ? 'var(--status-success-bg)'
-                    : 'var(--status-running-bg)',
-                  borderColor: result.comparable
-                    ? 'var(--status-success-border)'
-                    : 'var(--status-running-border)',
-                  color: result.comparable
-                    ? 'var(--status-success-fg)'
-                    : 'var(--status-running-fg)',
-                }}
-              >
-                {result.comparable ? (
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
-                ) : (
-                  <AlertTriangle className="w-4 h-4 shrink-0" />
-                )}
-                <span>{result.comparable ? t.comparableYes : t.comparableNo}</span>
-              </div>
-
-              {/* Dual-Run Trajectory Overlay Chart */}
-              {result.comparable && (
-                <DualTrajectoryOverlay
-                  trendsA={trendsPair.a}
-                  trendsB={trendsPair.b}
-                  metric={result.runs[0].metric}
-                  labelA={result.runs[0].id}
-                  labelB={result.runs[1].id}
-                />
-              )}
-
-              <div
-                className="rounded-xl border overflow-hidden"
-                style={{ borderColor: 'var(--border-hairline)' }}
-              >
-                <table className="w-full text-left border-collapse text-[13px]">
-                  <thead>
-                    <tr
-                      className="border-b text-[11px] uppercase tracking-wider"
-                      style={{
-                        backgroundColor: 'var(--bg-subtle)',
-                        borderColor: 'var(--border-hairline)',
-                        color: 'var(--ink-muted)',
-                      }}
-                    >
-                      <th className="py-2.5 px-3.5 w-32">{t.dimCol}</th>
-                      <th className="py-2.5 px-3.5 font-mono-num">{t.studyA}</th>
-                      <th className="py-2.5 px-3.5 font-mono-num">{t.studyB}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {(
-                      [
-                        [t.dimRunId, (r: RunSummary) => <span className="font-mono-num">{r.id}</span>],
-                        [t.dimTaskStatus, (r: RunSummary) => (
-                          <div className="flex items-center gap-2">
-                            <span className="font-semibold">{r.task}</span>
-                            <StatusPill status={r.status} locale={locale} compact />
-                          </div>
-                        )],
-                        [t.dimProtocol, (r: RunSummary) => (
-                          <span
-                            className="font-mono-num text-[12px]"
-                            title={r.protocol || ''}
-                          >
-                            {formatProtocolShort(r.protocol) || '—'}
-                          </span>
-                        )],
-                        [t.dimModel, (r: RunSummary) => <span className="font-mono-num text-[12px]">{r.model.replace(/^[^/]+\//, '')}</span>],
-                        [t.dimBaseline, (r: RunSummary) => <span className="font-mono-num">{formatMetric(r.baseline)}</span>],
-                        [t.dimBest, (r: RunSummary) => {
-                          const d = formatDelta(r.champion, r.baseline, r.direction)
-                          return (
-                            <div className="flex items-center gap-2 font-mono-num">
-                              <span className="font-semibold" style={{ color: 'var(--ink-primary)' }}>
-                                {formatMetric(r.champion)}
-                              </span>
-                              {d && !d.neutral && (
-                                <span
-                                  className="text-[11px] px-1.5 py-0.2 rounded"
-                                  style={{
-                                    color: d.positive
-                                      ? 'var(--status-success-fg)'
-                                      : 'var(--status-error-fg)',
-                                    backgroundColor: d.positive
-                                      ? 'var(--status-success-bg)'
-                                      : 'var(--status-error-bg)',
-                                  }}
-                                >
-                                  {d.text}
-                                </span>
-                              )}
-                            </div>
-                          )
-                        }],
-                        [t.dimCalls, (r: RunSummary) => (
-                          <span className="font-mono-num text-[12px]">
-                            {r.budget?.calls || 0} · {(r.budget?.tokens || 0).toLocaleString()} tokens
-                          </span>
-                        )],
-                      ] as [string, (r: RunSummary) => React.ReactNode][]
-                    ).map(([label, renderCell]) => (
-                      <tr
-                        key={label}
-                        className="border-b last:border-b-0"
-                        style={{ borderColor: 'var(--border-hairline)' }}
-                      >
-                        <td
-                          className="py-2.5 px-3.5 text-[12px] font-medium"
-                          style={{ color: 'var(--ink-muted)', backgroundColor: 'var(--bg-subtle)' }}
-                        >
-                          {label}
-                        </td>
-                        <td className="py-2.5 px-3.5">{renderCell(result.runs[0])}</td>
-                        <td className="py-2.5 px-3.5">{renderCell(result.runs[1])}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          ) : null}
-        </div>
-      </div>
-    </div>
+          <div key={JSON.stringify([a, b])} className="dialog-content">
+            <Comparison a={a} b={b} revision={revision} locale={locale} />
+          </div>
+        </>
+      ) : <p role="status" className="dialog-placeholder">{t.needTwo}</p>}
+    </WorkbenchDialog>
   )
 }

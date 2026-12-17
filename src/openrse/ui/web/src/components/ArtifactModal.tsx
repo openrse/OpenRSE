@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { X, Copy, Check, FileCode2 } from 'lucide-react'
+import { WorkbenchDialog } from './WorkbenchDialog'
 import { UI_TEXT, type Locale } from '../lib/i18n'
 
 interface ArtifactModalProps {
@@ -13,168 +14,110 @@ interface ArtifactModalProps {
   locale: Locale
 }
 
-export function ArtifactModal({
-  open,
-  filePath,
-  content,
-  partial,
-  loading,
-  error,
-  onClose,
-  locale,
-}: ArtifactModalProps) {
-  const [copied, setCopied] = useState(false)
+export function ArtifactModal({ open, ...preview }: ArtifactModalProps) {
+  return open ? <ArtifactPreview {...preview} /> : null
+}
+
+function ArtifactPreview({
+  filePath, content, partial, loading, error, onClose, locale,
+}: Omit<ArtifactModalProps, 'open'>) {
   const t = UI_TEXT[locale]
+  const [copied, setCopied] = useState<'ok' | 'failed' | null>(null)
+  const isDiff = filePath.endsWith('.diff') || filePath.endsWith('.patch')
 
   useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open, onClose])
-
-  if (!open) return null
-
-  const isDiff = filePath.endsWith('.diff') || filePath.endsWith('.patch')
+    if (!copied) return
+    const timer = window.setTimeout(() => setCopied(null), 1800)
+    return () => window.clearTimeout(timer)
+  }, [copied])
 
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(content)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1600)
+      setCopied('ok')
     } catch {
-      // ignore
+      setCopied('failed')
     }
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-black/35 backdrop-blur-[2px]"
-      onClick={onClose}
-    >
-      <div
-        className="modal-surface w-full max-w-5xl max-h-[88vh] rounded-2xl flex flex-col overflow-hidden animate-fade-in"
-        onClick={(e) => e.stopPropagation()}
+    <WorkbenchDialog id="artifact-preview" title={filePath} locale={locale} onClose={onClose} ownHeader>
+      <header
+        className="flex shrink-0 items-center gap-3 border-b px-[var(--gutter)] py-3"
+        style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-hairline)' }}
       >
-        <div
-          className="px-5 py-3.5 border-b flex items-center justify-between gap-3 shrink-0"
-          style={{
-            backgroundColor: 'var(--bg-subtle)',
-            borderColor: 'var(--border-hairline)',
-          }}
-        >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <FileCode2 className="w-4 h-4 shrink-0" style={{ color: 'var(--accent)' }} />
-            <h3
-              className="text-[13.5px] font-mono-num font-semibold truncate"
-              style={{ color: 'var(--ink-primary)' }}
-              title={filePath}
-            >
+        <div className="flex flex-1 min-w-0 items-start gap-2">
+          <FileCode2 className="mt-0.5 size-4 shrink-0 text-[var(--accent)]" />
+          <div className="min-w-0">
+            <h2 className="font-mono-num text-control font-semibold break-all max-h-24 overflow-auto" title={filePath}>
               {filePath}
-            </h3>
+            </h2>
             {partial && (
-              <span
-                className="text-[11px] px-2 py-0.5 rounded-full border shrink-0"
-                style={{
-                  backgroundColor: 'var(--status-running-bg)',
-                  color: 'var(--status-running-fg)',
-                  borderColor: 'var(--status-running-border)',
-                }}
-              >
-                {t.partialBadge}
-              </span>
+              <span className="text-caption text-[var(--status-running-fg)]">{t.partialBadge}</span>
             )}
           </div>
-          <div className="flex items-center gap-2">
-            {!loading && !error && (
-              <button
-                type="button"
-                onClick={handleCopy}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[12px] cursor-pointer"
-                style={{
-                  backgroundColor: 'var(--bg-surface)',
-                  borderColor: 'var(--border-hairline)',
-                  color: 'var(--ink-secondary)',
-                }}
-              >
-                {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                {copied ? t.copied : t.copy}
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-1.5 rounded-lg border cursor-pointer"
-              style={{
-                backgroundColor: 'var(--bg-surface)',
-                borderColor: 'var(--border-hairline)',
-                color: 'var(--ink-secondary)',
-              }}
-              aria-label="Close preview"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
         </div>
-
-        <div className="flex-1 overflow-auto p-4" style={{ backgroundColor: 'var(--bg-canvas)' }}>
-          {loading ? (
-            <div className="py-16 text-center text-[13px]" style={{ color: 'var(--ink-muted)' }}>
-              {t.loadingArtifact}
-            </div>
-          ) : error ? (
-            <div
-              className="p-4 rounded-xl border text-[13px]"
-              style={{
-                backgroundColor: 'var(--status-error-bg)',
-                borderColor: 'var(--status-error-border)',
-                color: 'var(--status-error-fg)',
-              }}
-            >
-              {error}
-            </div>
-          ) : isDiff ? (
-            <pre className="m-0 font-mono-num text-[12.5px] leading-relaxed">
-              {content.split('\n').map((line, i) => {
-                const isAdd = line.startsWith('+') && !line.startsWith('+++')
-                const isDel = line.startsWith('-') && !line.startsWith('---')
-                const isHunk = line.startsWith('@@')
-                return (
-                  <div
-                    key={i}
-                    className="px-2 whitespace-pre-wrap break-all"
-                    style={{
-                      backgroundColor: isAdd
-                        ? 'var(--status-success-bg)'
-                        : isDel
-                          ? 'var(--status-error-bg)'
-                          : 'transparent',
-                      color: isAdd
-                        ? 'var(--status-success-fg)'
-                        : isDel
-                          ? 'var(--status-error-fg)'
-                          : isHunk
-                            ? 'var(--accent)'
-                            : 'var(--ink-primary)',
-                    }}
-                  >
-                    {line || ' '}
-                  </div>
-                )
-              })}
-            </pre>
-          ) : (
-            <pre
-              className="m-0 font-mono-num text-[12.5px] leading-relaxed whitespace-pre-wrap break-words"
-              style={{ color: 'var(--ink-primary)' }}
-            >
-              {content}
-            </pre>
-          )}
-        </div>
+        {!loading && !error && content && (
+          <button type="button" onClick={handleCopy} aria-live="polite"
+            className="btn-quiet rounded-lg inline-flex shrink-0 items-center gap-1.5 p-2">
+            {copied === 'ok' ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+            {copied === 'ok' ? t.copied : t.copy}
+          </button>
+        )}
+        <button type="button" onClick={onClose} aria-label={t.closeDialog}
+          className="btn-quiet rounded-lg p-2 -mr-2 shrink-0">
+          <X className="size-4" />
+        </button>
+      </header>
+      {copied === 'failed' && (
+        <p role="status" className="px-[var(--gutter)] pt-2 text-caption text-[var(--status-error-fg)]">{t.copyFailed}</p>
+      )}
+      <div className="dialog-content flex-auto" style={{ backgroundColor: 'var(--bg-canvas)' }}>
+        {loading ? (
+          <div className="dialog-placeholder" role="status">{t.loadingArtifact}</div>
+        ) : error ? (
+          <div role="alert" className="text-[var(--status-error-fg)]">{error}</div>
+        ) : !content ? (
+          <div className="dialog-placeholder">{t.emptyArtifact}</div>
+        ) : isDiff ? (
+          <pre className="m-0 font-mono-num text-control leading-relaxed">
+            {content.split('\n').map((line, i) => {
+              const isAdd = line.startsWith('+') && !line.startsWith('+++')
+              const isDel = line.startsWith('-') && !line.startsWith('---')
+              const isHunk = line.startsWith('@@')
+              return (
+                <div
+                  key={i}
+                  className="px-2 whitespace-pre-wrap break-all"
+                  style={{
+                    backgroundColor: isAdd
+                      ? 'var(--status-success-bg)'
+                      : isDel
+                        ? 'var(--status-error-bg)'
+                        : 'transparent',
+                    color: isAdd
+                      ? 'var(--status-success-fg)'
+                      : isDel
+                        ? 'var(--status-error-fg)'
+                        : isHunk
+                          ? 'var(--accent)'
+                          : 'var(--ink-primary)',
+                  }}
+                >
+                  {line || ' '}
+                </div>
+              )
+            })}
+          </pre>
+        ) : (
+          <pre
+            className="m-0 font-mono-num text-control leading-relaxed whitespace-pre-wrap"
+            style={{ color: 'var(--ink-primary)' }}
+          >
+            {content}
+          </pre>
+        )}
       </div>
-    </div>
+    </WorkbenchDialog>
   )
 }

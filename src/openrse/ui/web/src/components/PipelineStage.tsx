@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useMediaQuery } from '../lib/useMediaQuery'
 import { Square, Zap } from 'lucide-react'
-import type { PhaseSpec, RunStatus, TrendPoint } from '../types'
+import type { PhaseSpec, RunStatus } from '../types'
 import { DEFAULT_PHASES, formatDelta } from '../lib/constants'
 import { PHASE_I18N, STATUS_I18N, STEP_I18N, UI_TEXT, type Locale } from '../lib/i18n'
 
@@ -17,11 +18,9 @@ interface PipelineStageProps {
   stopping: boolean
   locale: Locale
   darkMode: boolean
-  trends: TrendPoint[]
-  metric: string
+  roundScore: number | null
   direction: string
   baseline?: number | null
-  champion?: number | null
 }
 
 /**
@@ -184,11 +183,9 @@ interface ThermalTheme {
   id: 'blazing' | 'warm' | 'neutral' | 'cool' | 'cold'
   primary: string
   secondary: string
-  halo: string
   pillBg: string
   labelEn: string
   labelZh: string
-  intensity: number
 }
 
 /**
@@ -196,23 +193,12 @@ interface ThermalTheme {
  * and Botanical Spruce (#0F5C48), with distinct tuned values for Day (Light) and Night (Dark).
  */
 function computeThermalTheme(
-  trends: TrendPoint[],
+  scoreVal: number | null,
   currentRound: number,
-  metric: string,
   direction: string,
   baseline: number | null | undefined,
-  champion: number | null | undefined,
   darkMode: boolean,
 ): { theme: ThermalTheme; deltaText: string | null } {
-  const roundPoints = trends.filter(
-    (t) => t.round === currentRound && typeof t.metrics?.[metric] === 'number',
-  )
-  const formalPoint = roundPoints.find((t) => t.kind === 'formal') || roundPoints[0]
-  const scoreVal =
-    (formalPoint?.metrics?.[metric] as number | undefined) ??
-    (currentRound === 0 ? baseline : champion) ??
-    null
-
   const deltaObj = currentRound === 0 ? null : formatDelta(scoreVal, baseline, direction)
 
   if (
@@ -228,21 +214,17 @@ function computeThermalTheme(
             id: 'neutral',
             primary: '#2ec498',
             secondary: '#189e78',
-            halo: 'rgba(46, 196, 152, 0.28)',
             pillBg: 'rgba(46, 196, 152, 0.14)',
             labelEn: 'Baseline',
             labelZh: '基线',
-            intensity: 0.6,
           }
         : {
             id: 'neutral',
             primary: '#0f6b54',
             secondary: '#1b8a6d',
-            halo: 'rgba(15, 107, 84, 0.22)',
             pillBg: 'rgba(15, 107, 84, 0.1)',
             labelEn: 'Baseline',
             labelZh: '基线',
-            intensity: 0.6,
           },
       deltaText: deltaObj?.text || null,
     }
@@ -260,21 +242,17 @@ function computeThermalTheme(
             id: 'blazing',
             primary: '#f96846',
             secondary: '#fb923c',
-            halo: 'rgba(249, 104, 70, 0.38)',
             pillBg: 'rgba(249, 104, 70, 0.16)',
             labelEn: 'Strong Gain',
             labelZh: '显著提升',
-            intensity: 1.0,
           }
         : {
             id: 'blazing',
-            primary: '#d44726',
+            primary: '#bd401d',
             secondary: '#ea7535',
-            halo: 'rgba(212, 71, 38, 0.24)',
             pillBg: 'rgba(212, 71, 38, 0.11)',
             labelEn: 'Strong Gain',
             labelZh: '显著提升',
-            intensity: 1.0,
           },
       deltaText: deltaObj?.text || null,
     }
@@ -288,21 +266,17 @@ function computeThermalTheme(
             id: 'warm',
             primary: '#f5a524',
             secondary: '#f97343',
-            halo: 'rgba(245, 165, 36, 0.34)',
             pillBg: 'rgba(245, 165, 36, 0.15)',
             labelEn: 'Improved',
             labelZh: '正向提升',
-            intensity: 0.82,
           }
         : {
             id: 'warm',
-            primary: '#c9710c',
+            primary: '#ad5c0a',
             secondary: '#e08b22',
-            halo: 'rgba(201, 113, 12, 0.22)',
             pillBg: 'rgba(201, 113, 12, 0.1)',
             labelEn: 'Improved',
             labelZh: '正向提升',
-            intensity: 0.82,
           },
       deltaText: deltaObj?.text || null,
     }
@@ -316,21 +290,17 @@ function computeThermalTheme(
             id: 'neutral',
             primary: '#2ec498',
             secondary: '#189e78',
-            halo: 'rgba(46, 196, 152, 0.28)',
             pillBg: 'rgba(46, 196, 152, 0.14)',
             labelEn: 'Parity',
             labelZh: '持平',
-            intensity: 0.6,
           }
         : {
             id: 'neutral',
             primary: '#0f6b54',
             secondary: '#1b8a6d',
-            halo: 'rgba(15, 107, 84, 0.2)',
             pillBg: 'rgba(15, 107, 84, 0.1)',
             labelEn: 'Parity',
             labelZh: '持平',
-            intensity: 0.6,
           },
       deltaText: deltaObj?.text || null,
     }
@@ -344,21 +314,17 @@ function computeThermalTheme(
             id: 'cool',
             primary: '#4da8e8',
             secondary: '#6b93f2',
-            halo: 'rgba(77, 168, 232, 0.3)',
             pillBg: 'rgba(77, 168, 232, 0.14)',
             labelEn: 'Slight Drop',
             labelZh: '小幅回落',
-            intensity: 0.55,
           }
         : {
             id: 'cool',
             primary: '#2570ad',
             secondary: '#4489c4',
-            halo: 'rgba(37, 112, 173, 0.2)',
             pillBg: 'rgba(37, 112, 173, 0.1)',
             labelEn: 'Slight Drop',
             labelZh: '小幅回落',
-            intensity: 0.55,
           },
       deltaText: deltaObj?.text || null,
     }
@@ -369,23 +335,19 @@ function computeThermalTheme(
     theme: darkMode
       ? {
           id: 'cold',
-          primary: '#6382f5',
+          primary: '#86a2ff',
           secondary: '#4da8e8',
-          halo: 'rgba(99, 130, 245, 0.32)',
-          pillBg: 'rgba(99, 130, 245, 0.15)',
+          pillBg: 'rgba(134, 162, 255, 0.15)',
           labelEn: 'Regression',
           labelZh: '效果下降',
-          intensity: 0.5,
         }
       : {
           id: 'cold',
           primary: '#3555b8',
           secondary: '#4e6ed1',
-          halo: 'rgba(53, 85, 184, 0.2)',
           pillBg: 'rgba(53, 85, 184, 0.1)',
           labelEn: 'Regression',
           labelZh: '效果下降',
-          intensity: 0.5,
         },
     deltaText: deltaObj?.text || null,
   }
@@ -404,13 +366,13 @@ export function PipelineStage({
   stopping,
   locale,
   darkMode,
-  trends,
-  metric,
+  roundScore,
   direction,
   baseline,
-  champion,
 }: PipelineStageProps) {
   const [hoveredNode, setHoveredNode] = useState<string | null>(null)
+  const reducedMotion = useMediaQuery('(prefers-reduced-motion: reduce)')
+  const viewportRef = useRef<HTMLDivElement>(null)
   const phaseList = phases.length > 0 ? phases : DEFAULT_PHASES
   const t = UI_TEXT[locale]
   const phaseLabels = PHASE_I18N[locale]
@@ -418,19 +380,7 @@ export function PipelineStage({
   const shortLabels = SHORT_NODE_LABELS[locale]
   const statusLabels = STATUS_I18N[locale]
 
-  const { theme, deltaText } = useMemo(
-    () =>
-      computeThermalTheme(
-        trends,
-        currentRound,
-        metric,
-        direction,
-        baseline,
-        champion,
-        darkMode,
-      ),
-    [trends, currentRound, metric, direction, baseline, champion, darkMode],
-  )
+  const { theme, deltaText } = computeThermalTheme(roundScore, currentRound, direction, baseline, darkMode)
 
   // Calm Botanical Spruce used for pre-evaluation steps (1-8)
   const spruce = darkMode
@@ -438,84 +388,76 @@ export function PipelineStage({
         primary: '#2ec498',
         secondary: '#189e78',
         pillBg: 'rgba(46, 196, 152, 0.14)',
-        particle: '#ffffff',
       }
     : {
         primary: '#0f6b54',
         secondary: '#1b8a6d',
         pillBg: 'rgba(15, 107, 84, 0.1)',
-        particle: '#0f6b54',
       }
 
-  // Translucent frosted surfaces aligned with Alabaster-Pearl (Day) & Velvet-Midnight (Night)
   const surface = darkMode
     ? {
-        canvasBg: 'linear-gradient(180deg, rgba(25, 29, 38, 0.72) 0%, rgba(16, 19, 26, 0.76) 100%)',
-        dotColor: 'rgba(241, 243, 248, 0.06)',
-        chamberBg: 'rgba(255, 255, 255, 0.024)',
-        chamberBgLit: 'rgba(255, 255, 255, 0.038)',
-        chamberStroke: 'rgba(255, 255, 255, 0.09)',
-        phaseTitle: '#f1f3f8',
-        phaseTitleMuted: '#98a2b4',
-        dormantWire: 'rgba(148, 163, 184, 0.24)',
-        dormantNodeFill: 'rgba(20, 23, 30, 0.92)',
-        dormantNodeStroke: 'rgba(148, 163, 184, 0.28)',
-        dormantIcon: '#6d778a',
-        litNodeFill: 'rgba(20, 23, 31, 0.96)',
-        failedNodeFill: '#291518',
-        failedColor: '#f87171',
-        runningNodeFill: '#261e10',
-        runningColor: '#fbbf49',
-        nodeLabel: '#e8ecf4',
-        nodeLabelMuted: '#788296',
-        selectedRing: '#f1f3f8',
-        badgeTextLit: '#0e1015',
-        badgeBgDormant: '#252a35',
-        badgeTextDormant: '#8c96a8',
-        particleColor: '#ffffff',
+        canvasBg: 'var(--bg-surface-solid)',
+        dotColor: 'rgba(182, 194, 208, 0.075)',
+        chamberBg: 'rgba(231, 237, 245, 0.018)',
+        chamberBgLit: 'rgba(231, 237, 245, 0.035)',
+        phaseNums: ['#92b5f3', '#68d3b5', '#f4ac79'],
+        phaseTitle: 'var(--ink-primary)',
+        phaseTitleMuted: 'var(--ink-secondary)',
+        dormantWire: '#626f80',
+        dormantNodeFill: 'var(--bg-subtle)',
+        dormantNodeStroke: '#6b7788',
+        dormantIcon: 'var(--ink-muted)',
+        litNodeFill: 'var(--bg-surface-solid)',
+        failedNodeFill: '#2f1718',
+        failedColor: '#f27d70',
+        runningNodeFill: '#2d2113',
+        runningColor: '#f6b756',
+        nodeLabel: 'var(--ink-primary)',
+        nodeLabelMuted: 'var(--ink-muted)',
+        selectedRing: 'var(--ink-primary)',
+        badgeTextLit: 'var(--bg-canvas)',
+        badgeBgDormant: 'var(--bg-hover)',
+        badgeTextDormant: 'var(--ink-secondary)',
         legendGrad:
-          'linear-gradient(90deg, #6382f5 0%, #4da8e8 26%, #34d399 50%, #fbbf49 76%, #ff6542 100%)',
+          'linear-gradient(90deg, #86a2ff 0%, #4da8e8 26%, #48c796 50%, #f6b756 76%, #f06434 100%)',
       }
     : {
-        canvasBg: 'linear-gradient(180deg, rgba(255, 255, 255, 0.88) 0%, rgba(248, 250, 253, 0.84) 100%)',
-        dotColor: 'rgba(17, 24, 39, 0.065)',
-        chamberBg: 'rgba(243, 245, 249, 0.56)',
-        chamberBgLit: 'rgba(255, 255, 255, 0.78)',
-        chamberStroke: 'rgba(17, 24, 39, 0.085)',
-        phaseTitle: '#111318',
-        phaseTitleMuted: '#5b6373',
-        dormantWire: '#cfd5e0',
-        dormantNodeFill: 'rgba(244, 246, 250, 0.92)',
-        dormantNodeStroke: '#c5ccd8',
-        dormantIcon: '#8d96a8',
+        canvasBg:
+          'radial-gradient(ellipse 65% 84% at 50% 50%, #fffcf8 14%, rgba(255, 252, 248, 0.72) 58%, transparent 100%), linear-gradient(105deg, #fbfdf9 0%, #ffffff 48%, #fffaf5 100%)',
+        dotColor: 'rgba(140, 104, 76, 0.10)',
+        chamberBg: 'rgba(255, 255, 255, 0.84)',
+        chamberBgLit: '#ffffff',
+        phaseNums: ['#4168aa', '#23785f', '#ac582b'],
+        phaseTitle: '#422e30',
+        phaseTitleMuted: '#786560',
+        dormantWire: '#ddd1c8',
+        dormantNodeFill: '#faf6f1',
+        dormantNodeStroke: '#d9cbc1',
+        dormantIcon: '#8c7770',
         litNodeFill: '#ffffff',
-        failedNodeFill: '#fef2f2',
-        failedColor: '#d93829',
-        runningNodeFill: '#fffbeb',
-        runningColor: '#d97706',
-        nodeLabel: '#1a1f29',
-        nodeLabelMuted: '#7a8394',
-        selectedRing: '#111318',
+        failedNodeFill: '#fff0ec',
+        failedColor: '#c94235',
+        runningNodeFill: '#fff6eb',
+        runningColor: '#cf6f17',
+        nodeLabel: '#422e30',
+        nodeLabelMuted: 'var(--ink-muted)',
+        selectedRing: '#422e30',
         badgeTextLit: '#ffffff',
-        badgeBgDormant: '#e7ebf2',
-        badgeTextDormant: '#737c8e',
-        particleColor: theme.primary,
+        badgeBgDormant: '#efe7e0',
+        badgeTextDormant: 'var(--ink-muted)',
         legendGrad:
-          'linear-gradient(90deg, #3555b8 0%, #2570ad 26%, #0e7459 50%, #d97706 76%, #dc4826 100%)',
+          'linear-gradient(90deg, #3555b8 0%, #2570ad 26%, #206c52 50%, #cf6f17 76%, #cf4e1d 100%)',
       }
 
-  // Temporal ignition rule:
-  // Before step 9 (evaluate) completes, passed steps 1-8 glow in neutral spruce;
-  // Once evaluate completes (score known), the ENTIRE lit chain (1-13) ignites in the thermal outcome color!
+  // Use the outcome color only when the evaluation has completed.
   const evalCompleted =
     statuses['evaluate'] === 'success' || statuses['evaluate'] === 'completed'
   const activeChainPrimary = evalCompleted ? theme.primary : spruce.primary
   const activeChainPillBg = evalCompleted ? theme.pillBg : spruce.pillBg
-  const activeChainIntensity = evalCompleted ? theme.intensity : 0.58
-  const activeChainParticle = evalCompleted ? surface.particleColor : spruce.particle
   const activeChainGrad = evalCompleted ? 'url(#chainGrad)' : 'url(#spruceGrad)'
 
-  // Spacious hero constellation geometry: 1060 x 330
+  // Keep a clear lane for the feedback path below the lower row of labels.
   const layout = useMemo(() => {
     const flatNodes: {
       id: string
@@ -527,13 +469,13 @@ export function PipelineStage({
     }[] = []
 
     const chambers = [
-      { x: 16, y: 20, w: 376, h: 274, phaseIdx: 0 },
-      { x: 408, y: 20, w: 376, h: 274, phaseIdx: 1 },
-      { x: 800, y: 20, w: 244, h: 274, phaseIdx: 2 },
+      { x: 10, y: 10, w: 382, h: 236 },
+      { x: 408, y: 10, w: 382, h: 236 },
+      { x: 806, y: 10, w: 244, h: 236 },
     ]
 
-    const waveY5 = [126, 206, 126, 206, 144]
-    const waveY3 = [130, 206, 146]
+    const upperY = 102
+    const lowerY = 171
 
     let idx = 0
     phaseList.forEach((phase, pIdx) => {
@@ -546,8 +488,7 @@ export function PipelineStage({
           count === 1
             ? box.x + box.w / 2
             : box.x + padX + (localIdx / (count - 1)) * usableW
-        const y =
-          pIdx < 2 ? waveY5[localIdx % waveY5.length] : waveY3[localIdx % waveY3.length]
+        const y = localIdx % 2 === 0 ? upperY : lowerY
         flatNodes.push({
           id,
           fallbackName: name,
@@ -560,8 +501,59 @@ export function PipelineStage({
       })
     })
 
-    return { flatNodes, chambers }
+    const first = flatNodes[0]
+    const last = flatNodes[flatNodes.length - 1]
+    const feedback = flatNodes.length !== 13 ? null : [
+      `M ${last.x} ${last.y + 21}`,
+      `C ${last.x} 227, ${last.x - 16} 231, ${last.x - 146} 231`,
+      `H ${first.x + 146}`,
+      `C ${first.x + 16} 231, ${first.x} 227, ${first.x} ${first.y + 21}`,
+    ].join(' ')
+    return { flatNodes, chambers, feedback, upperY }
   }, [phaseList])
+
+  // Only pan the diagram. Scrolling the page would displace the inspector.
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current!
+    const revealStep = () => {
+      if (viewport.scrollWidth <= viewport.clientWidth) return
+      const step = viewport.querySelector('.pipeline-step[aria-pressed="true"]')
+      if (!step) return
+      const box = viewport.getBoundingClientRect()
+      const node = step.getBoundingClientRect()
+      if (!box.width || (node.left >= box.left && node.right <= box.right)) return
+      const offset = (node.left + node.right - box.left - box.right) / 2
+      viewport.scrollLeft += offset * viewport.clientWidth / box.width
+    }
+    revealStep()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(revealStep)
+    observer.observe(viewport)
+    return () => observer.disconnect()
+  }, [selectedNode])
+
+  useEffect(() => {
+    const moveStep = (event: KeyboardEvent) => {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+      if (document.querySelector('dialog[open]')) return
+      const target = event.target
+      const steps = viewportRef.current?.querySelectorAll<SVGGElement>('.pipeline-step')
+      if (!steps?.length) return
+      // Tab can focus a node without selecting it. Move from that node when focused.
+      const fromFocus = target !== window && target !== document.body && target !== document.documentElement
+      const index = fromFocus
+        ? Array.from(steps).findIndex(step => step === target)
+        : layout.flatNodes.findIndex(node => node.id === selectedNode)
+      if (index < 0) return
+      event.preventDefault()
+      const next = (index + (event.key === 'ArrowRight' ? 1 : -1) + steps.length) % steps.length
+      if (fromFocus) steps[next].focus({ preventScroll: true })
+      onSelectNode(layout.flatNodes[next].id)
+    }
+    window.addEventListener('keydown', moveStep)
+    return () => window.removeEventListener('keydown', moveStep)
+  }, [layout, selectedNode, onSelectNode])
 
   const litCount = layout.flatNodes.filter((n) =>
     ['success', 'completed'].includes(statuses[n.id] || ''),
@@ -570,7 +562,7 @@ export function PipelineStage({
 
   return (
     <section
-      className="surface-card surface-card-float rounded-2xl overflow-hidden relative select-none"
+      className="surface-card rounded-2xl overflow-hidden relative select-none"
       style={{
         background: surface.canvasBg,
         borderColor: 'var(--border-hairline)',
@@ -581,7 +573,7 @@ export function PipelineStage({
         className="px-4 sm:px-5 py-3 border-b flex flex-wrap items-center justify-between gap-3"
         style={{ borderColor: 'var(--border-hairline)' }}
       >
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           <Zap
             className="w-4 h-4"
             style={{
@@ -589,14 +581,14 @@ export function PipelineStage({
             }}
           />
           <h2
-            className="font-display text-[15.5px] font-semibold tracking-tight"
+            className="font-display text-section font-semibold tracking-tight"
             style={{ color: 'var(--ink-primary)' }}
           >
             {t.pipelineTitle}
           </h2>
 
           <span
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11.5px] font-mono-num font-semibold border"
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-caption font-mono-num font-semibold border"
             style={{
               backgroundColor: 'var(--bg-subtle)',
               borderColor: 'var(--border-hairline)',
@@ -608,7 +600,7 @@ export function PipelineStage({
 
           {deltaText && (
             <span
-              className="hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11.5px] font-mono-num font-medium border"
+              className="hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-caption font-mono-num font-medium border"
               style={{
                 backgroundColor: 'var(--bg-subtle)',
                 borderColor: 'var(--border-hairline)',
@@ -626,17 +618,17 @@ export function PipelineStage({
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 max-w-full items-center gap-2">
+          {/* .evo-tools style recessed round switcher from openrse.github.io */}
           <div
-            className="inline-flex items-center p-0.5 rounded-lg border"
+            className="inline-flex min-w-0 overflow-x-auto items-center p-[3px] gap-0.5 rounded-[10px]"
             style={{
-              backgroundColor: 'var(--bg-canvas)',
-              borderColor: 'var(--border-hairline)',
+              backgroundColor: darkMode ? 'var(--bg-hover)' : '#f5efe9',
             }}
             role="tablist"
-            aria-label="Select round"
+            aria-label={locale === 'en' ? 'Select round' : '选择轮次'}
           >
-            {rounds.map((r) => {
+            {rounds.map((r, index) => {
               const active = r === currentRound
               return (
                 <button
@@ -644,13 +636,29 @@ export function PipelineStage({
                   type="button"
                   role="tab"
                   aria-selected={active}
+                  tabIndex={active ? 0 : -1}
+                  onKeyDown={(event) => {
+                    if (event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return
+                    let next: number
+                    switch (event.key) {
+                      case 'ArrowRight': next = (index + 1) % rounds.length; break
+                      case 'ArrowLeft': next = (index + rounds.length - 1) % rounds.length; break
+                      case 'Home': next = 0; break
+                      case 'End': next = rounds.length - 1; break
+                      default: return
+                    }
+                    event.preventDefault()
+                    event.stopPropagation()
+                    event.currentTarget.parentElement?.querySelectorAll('button')[next]?.focus()
+                    onSelectRound(rounds[next])
+                  }}
                   onClick={() => onSelectRound(r)}
-                  className="px-2.5 py-1 text-[11.5px] font-mono-num rounded-md transition-all cursor-pointer"
+                  className="px-2.5 py-1 text-caption font-mono-num rounded-[7px] transition-colors cursor-pointer"
                   style={{
-                    backgroundColor: active ? 'var(--bg-surface)' : 'transparent',
-                    color: active ? 'var(--accent)' : 'var(--ink-secondary)',
-                    fontWeight: active ? 700 : 500,
-                    boxShadow: active ? '0 1px 2px rgba(16, 35, 31, 0.08)' : 'none',
+                    backgroundColor: active ? 'var(--bg-surface-solid)' : 'transparent',
+                    color: active ? 'var(--rust)' : 'var(--ink-secondary)',
+                    fontWeight: active ? 650 : 520,
+                    boxShadow: active ? '0 1px 4px rgba(98, 64, 50, 0.16)' : 'none',
                   }}
                 >
                   {r === 0 ? t.baseTab : `R${r}`}
@@ -664,7 +672,7 @@ export function PipelineStage({
               type="button"
               onClick={onStop}
               disabled={stopping}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11.5px] font-medium transition-colors cursor-pointer disabled:opacity-50"
+              className="inline-flex shrink-0 items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-caption font-medium transition-colors cursor-pointer disabled:opacity-50"
               style={{
                 color: 'var(--status-error-fg)',
                 backgroundColor: 'var(--status-error-bg)',
@@ -678,36 +686,29 @@ export function PipelineStage({
         </div>
       </div>
 
-      {/* Hero 13-Node Constellation SVG */}
-      <div className="relative px-2 sm:px-4 pt-2 pb-1 overflow-x-auto">
+      {/* Keep labels readable on phones and pan inside the graph. */}
+      <div ref={viewportRef} className="@container relative px-2 sm:px-4 pt-2 pb-1 overflow-x-auto">
         <svg
-          viewBox="0 0 1060 326"
-          className="w-full min-w-[600px] h-auto block"
+          viewBox="0 0 1060 258"
+          className="w-full min-w-[840px] sm:min-w-[600px] h-auto block"
           role="group"
-          aria-label="13-step research constellation"
+          aria-label={t.pipelineTitle}
         >
           <defs>
-            <pattern id="constellationDots" width="24" height="24" patternUnits="userSpaceOnUse">
-              <circle cx="1.5" cy="1.5" r="1" fill={surface.dotColor} />
+            {surface.phaseNums.map((color, index) => (
+              <linearGradient key={index} id={`phaseWash${index}`} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor={color} stopOpacity={darkMode ? 0.095 : 0.075} />
+                <stop offset="100%" stopColor={color} stopOpacity={darkMode ? 0.025 : 0.018} />
+              </linearGradient>
+            ))}
+            <pattern id="constellationDots" width="15" height="15" patternUnits="userSpaceOnUse">
+              <circle cx="1.2" cy="1.2" r="0.85" fill={surface.dotColor} />
             </pattern>
-
-            <filter id="glowSoft" x="-50%" y="-50%" width="200%" height="200%">
-              <feGaussianBlur stdDeviation={darkMode ? 4 : 2.5} result="blur" />
-              <feMerge>
-                <feMergeNode in="blur" />
-                <feMergeNode in="SourceGraphic" />
-              </feMerge>
-            </filter>
 
             <linearGradient id="spruceGrad" x1="0%" y1="0%" x2="100%" y2="0%">
               <stop offset="0%" stopColor={spruce.secondary} />
               <stop offset="50%" stopColor={spruce.primary} />
               <stop offset="100%" stopColor={spruce.secondary} />
-            </linearGradient>
-
-            <linearGradient id="evalTransitionGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%" stopColor={spruce.primary} />
-              <stop offset="100%" stopColor={theme.primary} />
             </linearGradient>
 
             <linearGradient id="chainGrad" x1="0%" y1="0%" x2="100%" y2="0%">
@@ -722,48 +723,52 @@ export function PipelineStage({
             </linearGradient>
           </defs>
 
-          <rect x="0" y="0" width="1060" height="326" fill="url(#constellationDots)" />
+          <rect x="0" y="0" width="1060" height="258" fill="url(#constellationDots)" />
 
-          {/* 3 Neutral Architectural Phase Chambers (color reserved strictly for nodes & chain) */}
+          {/* Phase tints identify the modules. The path color encodes the result. */}
           {layout.chambers.map((box, pIdx) => {
             const pNodes = layout.flatNodes.filter((n) => n.phaseIdx === pIdx)
             const pLit = pNodes.filter((n) =>
               ['success', 'completed'].includes(statuses[n.id] || ''),
             ).length
             const pComplete = pLit === pNodes.length && pNodes.length > 0
+            const phaseColor = surface.phaseNums[pIdx]
             const pLabel = phaseLabels[pIdx]
+            const fullTitle = pLabel ? pLabel.label.toUpperCase() : `0${pIdx + 1}`
+            const [numPart, ...restParts] = fullTitle.split(' ')
+            const namePart = restParts.join(' ')
 
             return (
               <g key={pIdx}>
                 <rect
-                  x={box.x}
-                  y={box.y}
-                  width={box.w}
-                  height={box.h}
-                  rx="16"
+                  x={box.x} y={box.y} width={box.w} height={box.h} rx="13"
                   fill={pComplete ? surface.chamberBgLit : surface.chamberBg}
-                  stroke={surface.chamberStroke}
-                  strokeWidth="1"
                 />
-
+                <rect
+                  x={box.x} y={box.y} width={box.w} height={box.h} rx="13"
+                  fill={`url(#phaseWash${pIdx})`}
+                  stroke={phaseColor} strokeOpacity={darkMode ? 0.24 : 0.18}
+                />
+                <rect
+                  x={box.x + 14} y={box.y + 12} width="26" height="19" rx="5"
+                  fill={phaseColor} fillOpacity={darkMode ? 0.15 : 0.10}
+                />
                 <text
-                  x={box.x + 18}
-                  y={box.y + 30}
-                  fontSize="13.5"
-                  fontWeight="700"
-                  letterSpacing="0.04em"
+                  x={box.x + 27} y={box.y + 25.5} textAnchor="middle"
+                  fontSize="11.5" fontWeight="650" className="font-mono-num" fill={phaseColor}
+                >
+                  {numPart}
+                </text>
+                <text
+                  x={box.x + 47} y={box.y + 26}
+                  fontSize="12.5" fontWeight="650" letterSpacing="0.045em" className="@max-[900px]:text-body"
                   fill={pComplete ? surface.phaseTitle : surface.phaseTitleMuted}
                 >
-                  {pLabel ? pLabel.label.toUpperCase() : `0${pIdx + 1}`}
+                  {namePart}
                 </text>
-
                 <text
-                  x={box.x + box.w - 18}
-                  y={box.y + 30}
-                  textAnchor="end"
-                  fontSize="12"
-                  className="font-mono-num"
-                  fontWeight="600"
+                  x={box.x + box.w - 16} y={box.y + 25.5} textAnchor="end"
+                  className="font-mono-num" fontWeight="550" fontSize="11.5"
                   fill={surface.nodeLabelMuted}
                 >
                   {pLit}/{pNodes.length}
@@ -772,15 +777,15 @@ export function PipelineStage({
             )
           })}
 
-          {/* Evolution Feedback Arc (Node 13 -> Node 1) */}
-          {layout.flatNodes.length === 13 && (
+          {/* Feedback from update to scope */}
+          {layout.feedback && (
             <path
-              d={`M ${layout.flatNodes[12].x} ${layout.flatNodes[12].y + 26} C ${layout.flatNodes[12].x} 314, ${layout.flatNodes[0].x} 314, ${layout.flatNodes[0].x} ${layout.flatNodes[0].y + 26}`}
+              d={layout.feedback}
               fill="none"
-              stroke={allLit ? theme.primary : surface.dormantWire}
-              strokeWidth={allLit ? 1.6 : 1}
-              strokeDasharray={allLit ? '6 5' : '3 6'}
-              opacity={allLit ? (darkMode ? 0.6 : 0.55) : 0.55}
+              stroke={allLit ? activeChainPrimary : surface.dormantWire}
+              strokeWidth="1.25"
+              strokeDasharray={allLit ? '8 5' : '3 6'}
+              opacity={allLit ? (darkMode ? 0.68 : 0.53) : 0.78}
             />
           )}
 
@@ -829,36 +834,14 @@ export function PipelineStage({
 
             if (fromLit && toLit) {
               return (
-                <g key={`${from.id}-${to.id}`}>
-                  <path
-                    d={pathD}
-                    fill="none"
-                    stroke={activeChainPrimary}
-                    strokeWidth={darkMode ? 4.5 + activeChainIntensity * 3 : 3.5 + activeChainIntensity * 2}
-                    opacity={darkMode ? 0.2 + activeChainIntensity * 0.14 : 0.1 + activeChainIntensity * 0.1}
-                    filter="url(#glowSoft)"
-                  />
-                  <path
-                    d={pathD}
-                    fill="none"
-                    stroke={activeChainGrad}
-                    strokeWidth="2.8"
-                    strokeLinecap="round"
-                    filter={darkMode ? 'url(#glowSoft)' : undefined}
-                  />
-                  <circle
-                    r={darkMode ? 2.2 + activeChainIntensity : 2.3 + activeChainIntensity * 0.7}
-                    fill={activeChainParticle}
-                    filter={darkMode ? 'url(#glowSoft)' : undefined}
-                  >
-                    <animateMotion
-                      dur={`${2.7 - activeChainIntensity * 0.75}s`}
-                      begin={`${(i * 0.18).toFixed(2)}s`}
-                      repeatCount="indefinite"
-                      path={pathD}
-                    />
-                  </circle>
-                </g>
+                <path
+                  key={`${from.id}-${to.id}`}
+                  d={pathD}
+                  fill="none"
+                  stroke={from.y === to.y ? activeChainPrimary : activeChainGrad}
+                  strokeWidth="2.1"
+                  strokeLinecap="round"
+                />
               )
             }
 
@@ -868,13 +851,15 @@ export function PipelineStage({
                   <path
                     d={pathD}
                     fill="none"
-                    stroke="url(#runningGrad)"
+                    stroke={from.y === to.y ? surface.runningColor : 'url(#runningGrad)'}
                     strokeWidth="2.4"
                     strokeDasharray="6 4"
                   />
-                  <circle r="3" fill={surface.runningColor}>
-                    <animateMotion dur="1.1s" repeatCount="indefinite" path={pathD} />
-                  </circle>
+                  {!reducedMotion && (
+                    <circle r="3" fill={surface.runningColor}>
+                      <animateMotion dur="1.1s" repeatCount="indefinite" path={pathD} />
+                    </circle>
+                  )}
                 </g>
               )
             }
@@ -933,25 +918,34 @@ export function PipelineStage({
               <g
                 key={n.id}
                 transform={`translate(${n.x}, ${n.y})`}
-                className="cursor-pointer"
+                className="pipeline-step cursor-pointer"
+                role="button"
+                aria-label={`${fullName} · ${statusLabels[state] || state}`}
+                aria-pressed={isSelected}
+                tabIndex={0}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Enter' && event.key !== ' ') return
+                  event.preventDefault()
+                  onSelectNode(n.id)
+                }}
                 onClick={() => onSelectNode(n.id)}
                 onMouseEnter={() => setHoveredNode(n.id)}
                 onMouseLeave={() => setHoveredNode(null)}
               >
                 <title>{`${String(n.globalIdx + 1).padStart(2, '0')} · ${fullName} (${statusLabels[state] || state})`}</title>
 
-                {/* Inner zero-jitter centered hover scale group */}
+                <circle className="pipeline-focus" r="30" aria-hidden="true" />
                 <g
                   style={{
-                    transform: `scale(${isHovered ? 1.08 : isSelected ? 1.04 : 1})`,
+                    transform: `scale(${isHovered ? 1.05 : isSelected ? 1.03 : 1})`,
                     transformOrigin: '0px 0px',
                     transition: 'transform 160ms cubic-bezier(0.22, 1, 0.36, 1)',
                   }}
                 >
                   {/* Refined Same-Tone Halo & Selection Ring */}
-                  {(isLit || isRunning || isSelected || isHovered) && (
+                  {(isRunning || isSelected || isHovered) && (
                     <circle
-                      r={isSelected ? 32 : isHovered ? 30 : 28}
+                      r={isSelected ? 26 : 25}
                       fill={
                         isFailed
                           ? darkMode
@@ -963,14 +957,15 @@ export function PipelineStage({
                               : 'rgba(201, 122, 16, 0.12)'
                             : isLit
                               ? litPillBg
-                              : 'rgba(15, 107, 84, 0.08)'
+                              : 'var(--bg-hover)'
                       }
-                      stroke={strokeColor}
-                      strokeWidth={isSelected ? 2 : 1}
-                      strokeDasharray={isRunning ? '4 4' : isSelected ? '3 3' : undefined}
+                      stroke={isSelected && !isLit && !isRunning && !isFailed ? surface.selectedRing : strokeColor}
+                      strokeWidth={isSelected ? 1.6 : 1}
+                      strokeOpacity={isRunning ? 1 : isSelected ? 0.76 : 0.45}
+                      strokeDasharray={isRunning ? '4 4' : undefined}
                       opacity={isSelected ? 0.95 : 0.68}
                     >
-                      {isRunning && (
+                      {isRunning && !reducedMotion && (
                         <animateTransform
                           attributeName="transform"
                           type="rotate"
@@ -985,11 +980,10 @@ export function PipelineStage({
 
                   {/* Main Circular Medallion */}
                   <circle
-                    r="23"
+                    r="20.5"
                     fill={fillColor}
                     stroke={strokeColor}
-                    strokeWidth={isSelected ? 2.8 : isLit || isRunning || isFailed ? 2.2 : 1.5}
-                    filter={darkMode && (isLit || isRunning) ? 'url(#glowSoft)' : undefined}
+                    strokeWidth={isSelected ? 2.3 : isLit || isRunning || isFailed ? 1.65 : 1.35}
                   />
 
                   {/* Pure Vector SVG Glyph */}
@@ -997,18 +991,18 @@ export function PipelineStage({
 
                   {/* Step Index Badge */}
                   <circle
-                    cx="17"
-                    cy="-17"
+                    cx="15"
+                    cy="-15"
                     r="8"
                     fill={isLit ? litPrimary : isFailed ? surface.failedColor : surface.badgeBgDormant}
                     stroke={fillColor}
                     strokeWidth="1.5"
                   />
                   <text
-                    x="17"
-                    y="-14"
+                    x="15"
+                    y="-12"
                     textAnchor="middle"
-                    fontSize="8.5"
+                    fontSize="9"
                     fontWeight="700"
                     className="font-mono-num"
                     fill={isLit || isFailed ? surface.badgeTextLit : surface.badgeTextDormant}
@@ -1019,13 +1013,14 @@ export function PipelineStage({
 
                 {/* Minimal 1-word label */}
                 <text
-                  y="40"
+                  y={n.y === layout.upperY ? -35 : 42}
                   textAnchor="middle"
-                  fontSize="11.5"
-                  fontWeight={isSelected || isHovered ? 700 : isLit ? 600 : 500}
+                  fontSize="12"
+                  className="@max-[900px]:text-body"
+                  fontWeight={isSelected || isHovered ? 700 : isLit ? 550 : 500}
                   fill={
                     isSelected
-                      ? surface.phaseTitle
+                      ? (isLit ? litPrimary : surface.phaseTitle)
                       : isLit
                         ? surface.nodeLabel
                         : isFailed
@@ -1043,7 +1038,7 @@ export function PipelineStage({
 
       {/* Harmonized Day/Night Thermal Legend */}
       <div
-        className="px-4 sm:px-5 py-2 border-t flex flex-wrap items-center justify-between gap-2 text-[11px]"
+        className="px-4 sm:px-5 py-2 border-t flex flex-wrap items-center justify-between gap-2 text-caption"
         style={{
           borderColor: 'var(--border-hairline)',
           color: 'var(--ink-muted)',
@@ -1067,14 +1062,14 @@ export function PipelineStage({
         </div>
 
         <div className="flex items-center gap-2">
-          <span style={{ color: darkMode ? '#6382f5' : '#3555b8', fontWeight: 500 }}>
+          <span style={{ color: darkMode ? '#86a2ff' : '#3555b8', fontWeight: 500 }}>
             {locale === 'en' ? 'Lower' : '偏弱'}
           </span>
           <div
             className="w-28 h-2 rounded-full"
             style={{ background: surface.legendGrad }}
           />
-          <span style={{ color: darkMode ? '#f96846' : '#d44726', fontWeight: 600 }}>
+          <span style={{ color: darkMode ? '#ff886a' : '#bd401d', fontWeight: 600 }}>
             {locale === 'en' ? 'Higher Gain' : '提升更强'}
           </span>
         </div>
