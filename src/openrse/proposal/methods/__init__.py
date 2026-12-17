@@ -39,6 +39,23 @@ from openrse.proposal.methods.knowledge import PaperRetrieval, TaskDiagnostics, 
 
 
 def register_methods(registry: MethodRegistry) -> None:
+    from .sers import SpecialistPlan, SpecialistProposals, JournalRanking, RankingOptions, validate_generation, validate_ranking
+    from .self_evolverec import FeedbackRetrieval, DirectionalProposal, validate_input, validate_proposal
+    registry.register("build_plan", "sers_specialist_plan", SpecialistPlan, capability="reason",
+                      description="Use the model or training planner for the tagged specialist.")
+    registry.register("generate_proposals", "sers_specialists", SpecialistProposals, version="3",
+                      capability="reason", validator=validate_generation,
+                      description="Nominate optimizer, architecture and objective changes with journal evidence.")
+    registry.register("select_proposal", "sers_journal_ranking", JournalRanking, version="3", config_type=RankingOptions,
+                      capability="reason", validator=validate_ranking,
+                      description="Rank the full journal and revalidate historical promotions.")
+    registry.register("retrieve_knowledge", "self_evolverec_retrieval", FeedbackRetrieval, version="2",
+                      capability="reason", validator=validate_input,
+                      description="Formulate literature queries from parent SIM and DIAG reports.")
+    registry.register("generate_proposals", "self_evolverec_proposal", DirectionalProposal, version="3",
+                      capability="reason", validator=validate_proposal,
+                      description="Ground one scoped edit in a measured finding and retrieved evidence.")
+
     registry.register("resolve_scope", "open", OpenScopeResolver, version="1",
                       description="Open exploration while retaining every supplied task constraint.")
     registry.register("resolve_scope", "constrained", ConstrainedScopeResolver, version="1",

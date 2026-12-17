@@ -1,0 +1,69 @@
+# Self-EvolveRec, arXiv:2602.12612. Versioned feedback on a sequential model.
+prepare_root: ../..
+run_root: ../../runs
+proposal_count: 1
+scenario:
+  task_id: hstu-self-evolverec
+  adapter: hstu
+  source_mode: source
+  executor: local
+  repository: ../../tasks/hstu/source
+  task_manifest: ../../tasks/hstu/task.json
+  protocol_id: autorse-public-v2-hstu-full
+  metric: ndcg_at_10
+  direction: max
+  seed: 2024
+  command_timeout: 43200
+  goal: Improve HSTU on Beauty by using a simulated user critique and a measured diagnostic to guide each model edit.
+  constraints:
+    - Keep the formal training budget, evaluator, full catalog, and validation population fixed.
+    - Keep HSTUModel checkpoint loading, item_embedding, query and score_hidden compatible with CPU observation.
+    - Implement the concrete edit in the development report, retaining the diagnostic question and control.
+    - Keep simulated preferences and in-sample diagnostics separate from held-out recommendation quality.
+search_policy: self_evolverec_pairs
+method_configs:
+  self_evolverec:
+    model_factory: model:HSTUModel
+    pad_batch: common:padded_batch
+    parent_policy: paper
+    max_planned_files: 1
+    diagnostic_users: 96
+    simulator_users: 12
+    metadata: null
+    online_retrieval: true
+methods:
+  resolve_scope: constrained
+  retrieve_knowledge: self_evolverec_retrieval
+  generate_proposals: self_evolverec_proposal
+  select_proposal: model_estimate
+  build_plan: model_plan
+  analyze_repository: default
+  implement_and_check: intent_verification
+  run_training: mechanism_verification
+  evaluate: self_evolverec_diagnostic_evaluation
+  analyze_result: [effect_analysis, self_evolverec_sim, self_evolverec_diag]
+  select_evidence: [result_feedback, process_feedback]
+  distill_experience: facts_only
+  apply_update: [context_memory, self_evolverec_pair_archive]
+harnesses:
+  retrieve_knowledge.self_evolverec_retrieval: direct_llm
+  generate_proposals.self_evolverec_proposal: direct_llm
+  evaluate.self_evolverec_diagnostic_evaluation: direct_llm
+  analyze_result.self_evolverec_sim: direct_llm
+  analyze_result.self_evolverec_diag: direct_llm
+  select_proposal.model_estimate: direct_llm
+  build_plan.model_plan: direct_llm
+  analyze_repository.default: mini_swe
+  implement_and_check.intent_verification: mini_swe
+  run_training.mechanism_verification: mini_swe
+acceptance:
+  assigned: [self_evolverec_retrieval, self_evolverec_proposal, self_evolverec_diagnostic_evaluation, self_evolverec_sim, self_evolverec_diag, self_evolverec_pair_archive]
+model:
+  backend: litellm
+  model_name: openai/deepseek-v4.1-flash
+  temperature: null
+  max_tokens: 16384
+  timeout_seconds: 180
+budget:
+  max_rounds: 2
+  wall_time_seconds: 172800
