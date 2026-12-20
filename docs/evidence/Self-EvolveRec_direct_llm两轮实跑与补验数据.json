@@ -1,0 +1,334 @@
+{
+  "run": "hstu-self-evolverec-direct-20261205-04",
+  "status": "completed",
+  "steps": {
+    "success": 31
+  },
+  "usage": {
+    "calls": 193,
+    "tokens": 6161925,
+    "unknown_cost_calls": 142
+  },
+  "champion": "baseline",
+  "scores": {
+    "baseline": 0.06650264234699418,
+    "exp-001": 0.05310377996471157,
+    "exp-002": 0.049345917608071214
+  },
+  "training": [
+    {
+      "round": "000",
+      "kind": "baseline",
+      "epochs": 42,
+      "optimizer_steps": 7343,
+      "checkpoint": "f7b07d157e96c67a5290109bbdfe1e46def6f4af6b616164fce2bba74f546eca",
+      "loss_call_line": 128,
+      "code": "loss = torch.nn.functional.cross_entropy",
+      "device": 4
+    },
+    {
+      "round": "001",
+      "kind": "formal",
+      "epochs": 34,
+      "optimizer_steps": 5941,
+      "checkpoint": "399974b7365c8c8aa29f87bd57d2fbe3b95caaf011d05d9af64fe58bafbcc9c0",
+      "loss_call_line": 159,
+      "code": "loss = user_balanced_cross_entropy",
+      "device": 4
+    },
+    {
+      "round": "002",
+      "kind": "formal",
+      "epochs": 38,
+      "optimizer_steps": 6640,
+      "checkpoint": "413c900cae443788a157c0f6f4325a3544dbeadeac18ce986629e986cd6c9938",
+      "loss_call_line": 197,
+      "code": "loss = capped_inverse_count_ce",
+      "device": 5
+    }
+  ],
+  "rounds": [
+    {
+      "experiment": "exp-001",
+      "parent": "baseline",
+      "strategy": "paper",
+      "focus": "target_margin",
+      "group": "length_band=short",
+      "measurement": {
+        "n": 49,
+        "value": 5.563408390599854
+      },
+      "added": [
+        "hard_margin_by_history_length",
+        "swap_rank_churn_per_query_drift"
+      ],
+      "metric_count": 5,
+      "tool_version": "89cb30c583a7752fd9c4edcdb32896ad899a3593b71b8193624107f397499622",
+      "verification_chars": 398,
+      "search": {
+        "question": "How does target-margin discrimination vary with user history length in sequential recommendation, and are short-history users with zero last-item match more prone to proxy-rank versus held-out rank disagreement?",
+        "topics": [
+          "sequential recommendation",
+          "ranking",
+          "personalization"
+        ]
+      },
+      "diagnosis_source": {
+        "parent": "baseline",
+        "target": "baseline",
+        "version": "4ad880c4fb7a83b62ff6bce54440e98e33e9ad0c1c2109a525b13e030e79cdd1",
+        "report_sha256": "86249531623f386dc22073a0fccb681c045cd2d21ba6f147945d66c2622858d8",
+        "model": "791a9b827a7313369acf76310fdb0deb7047dad10a1735eef5b6825d00c8b5ad",
+        "checkpoint": "f7b07d157e96c67a5290109bbdfe1e46def6f4af6b616164fce2bba74f546eca",
+        "focus": "target_margin"
+      },
+      "cited_edits": [
+        {
+          "file": "train.py",
+          "candidate_line": 55,
+          "candidate_lines": 29,
+          "diff_digest": "8f0ace2dfa984b8c293c2f1569c442dcbd69db375bc14c307b1dfc9b1c7ff238"
+        },
+        {
+          "file": "train.py",
+          "candidate_line": 157,
+          "candidate_lines": 3,
+          "diff_digest": "d05a0ac611f3072007e87abb8100b924878cf327448bf17222e141420d768fb9"
+        }
+      ],
+      "checks": [
+        {
+          "name": "balanced_ce_gradient_participation",
+          "passed": true
+        },
+        {
+          "name": "checkpoint_round_trip_model_unchanged",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "experiment": "exp-002",
+      "parent": "exp-001",
+      "strategy": "paper",
+      "focus": "hard_margin_by_history_length",
+      "group": "length_band=long",
+      "measurement": {
+        "n": 47,
+        "value": -2.82355405675604,
+        "parent": -2.559869331882355,
+        "delta": -0.2636847248736851
+      },
+      "added": [
+        "hard_margin_negative_share_by_length",
+        "swap_logit_per_query_drift_by_length",
+        "history_similarity_by_length"
+      ],
+      "metric_count": 8,
+      "tool_version": "27c45a3a2d42a0aa1ddab07d2bca151752790d8621b8419793864758060224b0",
+      "verification_chars": 279,
+      "search": {
+        "question": "After user-balanced cross-entropy raised short-history hard margins but lowered held-out NDCG@10 and regressed long histories, does history-length loss reweighting improve sequential ranking without hurting other bands, and how can sparse history-match signals be support-shrunk rather than confused with broader-audience popularity?",
+        "topics": [
+          "sequential recommendation",
+          "ranking",
+          "popularity bias"
+        ]
+      },
+      "diagnosis_source": {
+        "parent": "exp-001",
+        "target": "self_evolverec.diagnostics.exp-001",
+        "version": "89cb30c583a7752fd9c4edcdb32896ad899a3593b71b8193624107f397499622",
+        "report_sha256": "98740947d820969c6e6340b63405ce072eb74fb2832a946d66c66ec7860a3902",
+        "model": "9bd4b8fb0016af526a71d00c0095cb853f15f0dbcbb523d7cf5c8624b08d307f",
+        "checkpoint": "399974b7365c8c8aa29f87bd57d2fbe3b95caaf011d05d9af64fe58bafbcc9c0",
+        "focus": "hard_margin_by_history_length"
+      },
+      "cited_edits": [
+        {
+          "file": "train.py",
+          "candidate_line": 57,
+          "candidate_lines": 1,
+          "diff_digest": "988b2029a5fa45664350771d5cbe0ab9d50fd7ec68102d2460292a306c2b3ebd"
+        },
+        {
+          "file": "train.py",
+          "candidate_line": 60,
+          "candidate_lines": 16,
+          "diff_digest": "fd25130c693274d326cd368d99247d6178b557f27e421a1521e87de7eaae9815"
+        },
+        {
+          "file": "train.py",
+          "candidate_line": 79,
+          "candidate_lines": 21,
+          "diff_digest": "da75a1f13f69d06fa52ff706a4a12d96422bb8daba837d21d9aad58d084ec4c6"
+        },
+        {
+          "file": "train.py",
+          "candidate_line": 101,
+          "candidate_lines": 2,
+          "diff_digest": "6ac42ea7423a7e29ac22c9882e815dee5e7fafe98889d19245a241a9befaec38"
+        },
+        {
+          "file": "train.py",
+          "candidate_line": 116,
+          "candidate_lines": 5,
+          "diff_digest": "e5bba1d738b378de87141532d9974ec11beb1e52fb399f2f5e2404a8163fcfb4"
+        },
+        {
+          "file": "train.py",
+          "candidate_line": 194,
+          "candidate_lines": 4,
+          "diff_digest": "88f1a1a132ea8a861add433c02cb9becbe2e82f4282d4e004319092195379ae1"
+        }
+      ],
+      "checks": [
+        {
+          "name": "capped_inverse_count_ce_checkpoint_round_trip",
+          "passed": null
+        },
+        {
+          "name": "capped_inverse_count_ce_gradient_participation",
+          "passed": null
+        }
+      ]
+    }
+  ],
+  "gate": {
+    "verification_chars": 380,
+    "kind": "formal",
+    "parent": "baseline",
+    "files": [
+      "train.py"
+    ],
+    "metric": "poor_margin",
+    "proposal": "001-directional",
+    "source": "hstu-self-evolverec-direct-20261205-03",
+    "config": "2213a5ecc71fc494e5e1a6e10752a1d04e1845650829821a1fb9ebdd3c9ffbb3"
+  },
+  "corrections": [
+    {
+      "task": "build_plan",
+      "attempt": 1,
+      "valid": false,
+      "finish_reason": "stop",
+      "prompt": 16787,
+      "completion": 6230,
+      "chars": 7237,
+      "input_digest": "ac532219b141a8efbf9664f2a4e1a2555426cb91adfdc6ef19ba19d9e13500c6",
+      "schema_error_type": "json_invalid",
+      "schema_location": "result",
+      "error": "Expecting ',' delimiter",
+      "position": 3670
+    },
+    {
+      "task": "ser_user_summary",
+      "attempt": 1,
+      "valid": false,
+      "finish_reason": "stop",
+      "prompt": 26789,
+      "completion": 1256,
+      "chars": 1592,
+      "input_digest": "0cd76ef52392c744947cf5be9de5c5c4b38d9c58232154d12cfac252ef57b94e",
+      "schema_error_type": "string_too_long",
+      "schema_location": "observation"
+    }
+  ],
+  "planning": [
+    {
+      "task": "ser_development",
+      "attempt": 1,
+      "valid": true,
+      "finish_reason": "stop",
+      "prompt": 14870,
+      "completion": 11049,
+      "chars": 2259,
+      "input_digest": "496f3fb5515b68438ceca2f3d781d9a4552bbfeaa27a863473e08e14eacb691b"
+    },
+    {
+      "task": "build_plan",
+      "attempt": 1,
+      "valid": false,
+      "finish_reason": "stop",
+      "prompt": 16787,
+      "completion": 6230,
+      "chars": 7237,
+      "input_digest": "ac532219b141a8efbf9664f2a4e1a2555426cb91adfdc6ef19ba19d9e13500c6",
+      "schema_error_type": "json_invalid",
+      "schema_location": "result",
+      "error": "Expecting ',' delimiter",
+      "position": 3670
+    },
+    {
+      "task": "build_plan",
+      "attempt": 2,
+      "valid": true,
+      "finish_reason": "stop",
+      "prompt": 18377,
+      "completion": 2007,
+      "chars": 7015,
+      "input_digest": "ac532219b141a8efbf9664f2a4e1a2555426cb91adfdc6ef19ba19d9e13500c6"
+    },
+    {
+      "task": "ser_development",
+      "attempt": 1,
+      "valid": true,
+      "finish_reason": "stop",
+      "prompt": 27701,
+      "completion": 5532,
+      "chars": 1919,
+      "input_digest": "2cc1c9e74b7433c86753124bfeca8eca17d060c678345d1875d68347af3988d4"
+    },
+    {
+      "task": "build_plan",
+      "attempt": 1,
+      "valid": true,
+      "finish_reason": "stop",
+      "prompt": 34600,
+      "completion": 5109,
+      "chars": 8121,
+      "input_digest": "23507288f93438cdd8e5a79fd10228570fe4a8d81c39a3897bb1f24e0f7f896e"
+    }
+  ],
+  "cpu": {
+    "status": "passed",
+    "source": "independent CPU check, no optimizer steps",
+    "device": "cpu",
+    "checkpoints": [
+      "f7b07d157e96c67a5290109bbdfe1e46def6f4af6b616164fce2bba74f546eca",
+      "399974b7365c8c8aa29f87bd57d2fbe3b95caaf011d05d9af64fe58bafbcc9c0",
+      "413c900cae443788a157c0f6f4325a3544dbeadeac18ce986629e986cd6c9938"
+    ],
+    "model_source": "c7fc151635dff23b021584c2fe79aa3112eb3a5d990cdcecbed82a02c2bbd91a",
+    "state_keys": 22,
+    "strict_roundtrip": true,
+    "logits_shape": [
+      3,
+      10,
+      12101
+    ],
+    "query_matches": true,
+    "loss_call_counts": [
+      1,
+      3,
+      10
+    ],
+    "loss_values": [
+      10.418771743774414,
+      11.514714241027832,
+      12.114509582519531
+    ],
+    "gradient_shapes_finite": 22,
+    "nonzero_tensors": 22,
+    "max_gradient_diff_from_token_mean": 40.02857208251953,
+    "max_gradient_diff_from_parent": 13.478862762451172,
+    "checkpoint_hashes_unchanged": true
+  },
+  "cpu_check_sha256": "40666526bf42c49d26550431b9f4bf3c877976f3bdb2cb8ac0f9a6df863cda07",
+  "changed_files": {
+    "src/openrse/proposal/methods/self_evolverec.py": "9cac192ed1ca17b6f2d7626888f502347cda8300f369fb5c6dc7948ede84f49a",
+    "tests/test_paper_methods.py": "a8a07cf8874516833dbdb226d29886d1d18e34d5b2d0d4a875f839b58c166f9d",
+    "configs/tasks/hstu_self_evolverec.yaml": "418def3a31c7c51f1602bc503ef7e9a4e12d32de3418b325dc29eb4e88a03744"
+  },
+  "audit_sha256": "b4bb69ab5810567c1c7e9d722d12cee850de82de611779039a221ea2baa8e967"
+}
