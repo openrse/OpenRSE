@@ -1,0 +1,57 @@
+# Prepare or reuse this task in the repository root before starting the research run.
+prepare_root: ../..
+proposal_count: 4
+run_root: ../../runs
+scenario:
+  task_id: hstu-recrsi
+  adapter: hstu
+  goal: Improve full-catalog Beauty NDCG@10 with the HSTU model under the same validation protocol.
+  source_mode: source
+  repository: ../../tasks/hstu/source
+  task_manifest: ../../tasks/hstu/task.json
+  metric: ndcg_at_10
+  direction: max
+  protocol_id: autorse-public-v2-hstu-full
+  command_timeout: 43200
+methods:
+  retrieve_knowledge: [mech_space, task_diagnostics, historical_experience]
+  generate_proposals: research_line
+  select_proposal: role_coverage
+  build_plan: mechanism_plan
+  implement_and_check: recrsi_implementation
+  run_training: mechanism_verification
+  analyze_result: [effect_analysis, hypothesis_analysis]
+  distill_experience: mechanism_feedback
+harnesses:
+  retrieve_knowledge.task_diagnostics: mini_swe
+  retrieve_knowledge.mech_space: direct_llm
+  generate_proposals.research_line: direct_llm
+  build_plan.mechanism_plan: direct_llm
+  analyze_repository.default: mini_swe
+  implement_and_check.recrsi_implementation: direct_llm
+  run_training.mechanism_verification: direct_llm
+  analyze_result.hypothesis_analysis: direct_llm
+  distill_experience.mechanism_feedback: direct_llm
+method_configs:
+  mech_space:
+    max_targets: 2
+acceptance:
+  assigned:
+    - mech_space
+    - research_line
+    - role_coverage
+    - mechanism_plan
+    - recrsi_implementation
+    - mechanism_verification
+    - hypothesis_analysis
+    - mechanism_feedback
+model:
+  backend: litellm
+  model_name: openai/deepseek-v4.1-flash
+  temperature: null
+  max_tokens: 8192
+  timeout_seconds: 180
+budget:
+  max_rounds: 4
+  observation_max_calls: 24
+  wall_time_seconds: 172800
