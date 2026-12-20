@@ -1,0 +1,56 @@
+# Six rounds exercise publication at round five and retrieval in round six.
+prepare_root: ../..
+run_root: ../../runs
+proposal_count: 1
+max_execution_attempts: 2
+search_policy: evorec_plateau
+scenario:
+  task_id: hstu-evorec
+  adapter: hstu
+  goal: Improve full-catalog Beauty NDCG@10 by evolving the HSTU training recipe and reusable research skills.
+  source_mode: source
+  repository: ../../tasks/hstu/source
+  task_manifest: ../../tasks/hstu/task.json
+  metric: ndcg_at_10
+  direction: max
+  protocol_id: autorse-public-v2-hstu-full
+  command_timeout: 43200
+  execution:
+    max_epochs: 2
+    initialization: fresh
+  constraints:
+    - Apply engineering skills from the active evorec_skills capability when they fit the proposed code change.
+    - Apply diagnosis skills from the active evorec_skills capability when their conditions match a measured failure.
+    - Record the skill ID and what it changed in the agent's evidence when applying a skill.
+methods:
+  retrieve_knowledge: [task_diagnostics, evorec_knowledge]
+  generate_proposals: evidence_reasoning
+  build_plan: training_plan
+  analyze_result: [effect_analysis, hypothesis_analysis]
+  distill_experience: evorec_periodic_skills
+  apply_update: evorec_skill_library
+method_configs:
+  distill_experience.evorec_periodic_skills:
+    interval: 5
+    sample_size: 4
+  apply_update.evorec_skill_library:
+    similarity_threshold: 0.6
+    max_skills: 20
+  evorec_plateau:
+    patience: 10
+harnesses:
+  retrieve_knowledge.task_diagnostics: mini_swe
+  generate_proposals.evidence_reasoning: direct_llm
+  select_proposal.model_estimate: direct_llm
+  build_plan.training_plan: direct_llm
+  analyze_result.hypothesis_analysis: direct_llm
+  distill_experience.evorec_periodic_skills: direct_llm
+model:
+  backend: litellm
+  model_name: openai/deepseek-v4.1-flash
+  temperature: null
+  max_tokens: 8192
+  timeout_seconds: 180
+budget:
+  max_rounds: 6
+  wall_time_seconds: 172800

@@ -39,6 +39,12 @@ from openrse.proposal.methods.knowledge import PaperRetrieval, TaskDiagnostics, 
 
 
 def register_methods(registry: MethodRegistry) -> None:
+    from openrse.proposal.methods.evorec import EvoRecKnowledge
+    from openrse.proposal.methods.tbye import (
+        BATCH_CONFIG, TbyeBatchConfig, TbyeBatchGenerator, TbyeProbeSelector,
+        TbyePromotionConfig, TbyePromotionPolicy, validate_tbye_screening,
+    )
+
     registry.register("resolve_scope", "open", OpenScopeResolver, version="1",
                       description="Open exploration while retaining every supplied task constraint.")
     registry.register("resolve_scope", "constrained", ConstrainedScopeResolver, version="1",
@@ -91,3 +97,22 @@ def register_methods(registry: MethodRegistry) -> None:
                       capability="reason",
                       description="Plan training objectives, sampling, parameters, execution limits and required observations.")
     registry.register_alias("build_plan", "default", "training_plan", version="2")
+
+    registry.register(
+        "retrieve_knowledge", "evorec_knowledge", EvoRecKnowledge, capability="program",
+        description="Retrieve relevant research skills and past experiment trajectories.",
+    )
+    registry.register(
+        "generate_proposals", "tbye_batch", TbyeBatchGenerator, capability="reason",
+        config_type=TbyeBatchConfig, config_key=BATCH_CONFIG,
+        description="Generate short-trial candidates from editable source and past probe evidence.",
+    )
+    registry.register(
+        "select_proposal", "tbye_screening", TbyeProbeSelector, capability="program",
+        validator=validate_tbye_screening,
+        description="Rank equal-budget probes and freeze the winning formal training plan.",
+    )
+    registry.register_policy(
+        "tbye_promotion", TbyePromotionPolicy, config_type=TbyePromotionConfig,
+        description="Promote measured formal candidates above a configurable gain margin.",
+    )
