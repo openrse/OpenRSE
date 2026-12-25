@@ -42,6 +42,21 @@ def query_args(data, cfg):
     ]
 
 
+def intsr_gpu_arg():
+    """Map inherited CUDA_VISIBLE_DEVICES for upstream IntSR entrypoints.
+
+    Both upstream main.py and predict.py overwrite os.environ['CUDA_VISIBLE_DEVICES']
+    with --gpu. Preserve unset default ('0'), forward explicit GPU IDs/UUIDs/masks,
+    and map disabled masks ('', '-1') to 'cpu' rather than exposing host GPU 0.
+    """
+    if "CUDA_VISIBLE_DEVICES" not in os.environ:
+        return "0"
+    visible = os.environ["CUDA_VISIBLE_DEVICES"].strip()
+    if not visible or visible == "-1":
+        return "cpu"
+    return visible
+
+
 def intsr_validation_argv(data, out, cfg):
     # The upstream parser requires both I/O arguments even when using its model
     # and public validation loader directly instead of its test submission CLI.
@@ -50,6 +65,8 @@ def intsr_validation_argv(data, out, cfg):
             str,
             [
                 "predict",
+                "--gpu",
+                intsr_gpu_arg(),
                 "--data",
                 "Amazon",
                 "--train-data",
@@ -103,7 +120,7 @@ def train(base, data, out, cfg, kind):
         "--time",
         "openrse",
         "--gpu",
-        0,
+        intsr_gpu_arg(),
         "--num_workers",
         0,
         "--random_seed",

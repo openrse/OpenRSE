@@ -195,6 +195,7 @@ class AppConfig(Contract):
     harnesses: dict[str, str] = Field(default_factory=dict)
     methods: MethodsConfig = Field(default_factory=MethodsConfig)
     search_policy: str = "default"
+    round_failure_policy: Literal["stop", "continue"] = "stop"
     method_configs: dict[str, dict[str, Any]] = Field(default_factory=dict)
     acceptance: TaskAcceptanceConfig | None = None
     run_root: Path = Path("runs")

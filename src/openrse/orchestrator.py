@@ -17,7 +17,7 @@ from openrse.proposal.methods import ProbeSelectionError
 from openrse.methods import MethodRegistry, MethodServices, RoundDirective
 from openrse.runtime.agent_runner import MiniAgentRunner
 from openrse.runtime.budget import BudgetExceeded, budget_session
-from openrse.runtime.llm import InvalidPlanOutput, JsonReasoner
+from openrse.runtime.llm import ApiRequestError, FormatCorrectionExhausted, InvalidPlanOutput, JsonReasoner
 from openrse.store import RunStore
 from openrse.tasks import get_adapter
 from openrse.tasks import AUTORSE_ADAPTERS
@@ -177,9 +177,20 @@ class ResearchOrchestrator:
                     store.put_once(f"round:{round_id}:context", ctx.model_dump(mode="json"))
                     # Reload the exact original context if resuming mid-round.
                     ctx = ResearchContext.model_validate(store.get(f"round:{round_id}:context"))
-                    result = self._research_trial(store, ledger, proposal, execution, ctx,
-                                                  count=directive.proposal_count,
-                                                  constraints=directive.constraints)
+                    try:
+                        result = self._research_trial(store, ledger, proposal, execution, ctx,
+                                                      count=directive.proposal_count,
+                                                      constraints=directive.constraints)
+                    except FormatCorrectionExhausted as exc:
+                        if (self.config.round_failure_policy == "continue"
+                                and self._try_settle_proposal_format_failure(store, ledger, round_id, exc)):
+                            stop_reason = policy.should_stop(number)
+                            if stop_reason is not None:
+                                reason = stop_reason
+                                store.set("policy_stop", {"reason": stop_reason, "round": number})
+                                break
+                            continue
+                        raise
                     if result is None:
                         result = policy.on_no_proposal(ctx, number)
                         if result is None:
@@ -191,9 +202,28 @@ class ResearchOrchestrator:
                     policy.settle_trial(ctx, result, number)
                     try:
                         evolution.run(result, ctx)
-                    except BudgetExceeded:
+                    except (BudgetExceeded, ApiRequestError):
                         raise
                     except Exception as exc:
+                        if (self.config.round_failure_policy == "continue"
+                                and isinstance(exc, (FormatCorrectionExhausted, ValueError))):
+                            with store.connection:
+                                store._set(f"round:{round_id}:evolution_error", type(exc).__name__)
+                                store._event("evolution_skipped", {
+                                    "round": round_id,
+                                    "experiment_id": result.experiment_id,
+                                    "error_type": type(exc).__name__,
+                                    "task": getattr(exc, "task", "distill_experience"),
+                                    "issue": getattr(exc, "issue", None),
+                                    "budget": ledger.snapshot(),
+                                })
+                                store._set(f"round:{round_id}:complete", True)
+                            stop_reason = policy.should_stop(number)
+                            if stop_reason is not None:
+                                reason = stop_reason
+                                store.set("policy_stop", {"reason": stop_reason, "round": number})
+                                break
+                            continue
                         store.set(f"round:{round_id}:evolution_error", type(exc).__name__)
                         reason = "evolution_failed"
                         break
@@ -237,6 +267,44 @@ class ResearchOrchestrator:
                 store.set("holdout", json.loads((holdout / "test.json").read_text()) | {"candidate":winner.experiment_id})
             store.set("export_reason", reason)
             return self._publish(store, reason)
+
+    _PROPOSAL_FORMAT_STEPS = frozenset({"generate_proposals", "select_proposal", "build_plan"})
+
+    def _try_settle_proposal_format_failure(self, store, ledger, round_id, exc: FormatCorrectionExhausted) -> bool:
+        """Atomically settle an exhausted pre-handoff proposal format failure."""
+        if exc.task not in self._PROPOSAL_FORMAT_STEPS:
+            return False
+        if (store.get(f"round:{round_id}:active_plan")
+                or store.get(f"execution_plan:exp-{round_id}")
+                or store.get(f"result:exp-{round_id}")):
+            return False
+        snapshot = store.snapshot()["state"]
+        for key, value in snapshot.items():
+            if key.startswith("call:") and isinstance(value, dict):
+                if value.get("round") == round_id and value.get("status") == "unknown":
+                    return False
+            if key.startswith(f"result:probe-{round_id}-") and isinstance(value, dict):
+                if value.get("status") not in {"success", "failed"}:
+                    return False
+        terminal = {
+            "state": "format_failed",
+            "step": exc.task,
+            "reason": exc.issue.get("schema_error_type", "format_error"),
+            "location": exc.issue.get("schema_location", "result"),
+            "call_ref": exc.attempt_id,
+            "budget": ledger.snapshot(),
+        }
+        with store.connection:
+            store._set(f"round:{round_id}:terminal", terminal)
+            store._event("round_format_failed", {
+                "round": round_id,
+                "step": exc.task,
+                "reason": terminal["reason"],
+                "location": terminal["location"],
+                "call_ref": exc.attempt_id,
+            })
+            store._set(f"round:{round_id}:complete", True)
+        return True
 
     def _publish(self, store, reason):
         summary = self._export(store, reason)

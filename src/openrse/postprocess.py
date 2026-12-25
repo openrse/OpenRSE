@@ -149,7 +149,15 @@ def restore_controller_after_postprocess(orchestrator, store):
         raise ValueError("Missing original research export during recovery")
     if json.loads((archived / "summary.json").read_text(encoding="utf-8")) != pending["summary"]:
         raise ValueError("Prior research export summary changed")
+    active_summary = store.get("summary")
+    if active_summary is not None and active_summary != pending["summary"]:
+        raise ValueError("Active controller summary disagrees with postprocess continuation")
+    prior_archives = list(store.get("archived_summaries") or [])
+    if pending not in prior_archives:
+        prior_archives.append(pending)
     with store.connection:
+        store._set("archived_summaries", prior_archives)
+        store._set("summary", None)
         store._set("export_reason", None)
         store._set("status", "running")
         store._event("postprocess_continuation", pending)
@@ -336,17 +344,29 @@ def postprocess(config, directory, *, registry=None):
             write_json(directory / "postprocess" / f"{exp}.json", record)
             results.append(record)
         previous = store.get("summary") or {}
+        failed_experiments = {
+            state.get(f"round:{i:03d}:active_plan", f"exp-{i:03d}")
+            for i in range(1, config.budget.max_rounds + 1)
+            if state.get(f"round:{i:03d}:evolution_error")
+        }
+        recovered_failed = [
+            r for r in results
+            if r["status"] == "completed" and r.get("experiment") in failed_experiments
+        ]
         if (
             previous.get("stop_reason") == "evolution_failed"
             and store.get("status") == "partial"
-            and any(r["status"] == "completed" for r in results)
-            and any(not store.get(f"round:{i:03d}:complete") for i in range(1, config.budget.max_rounds + 1))
+            and (
+                (any(r["status"] == "completed" for r in results)
+                 and any(not store.get(f"round:{i:03d}:complete") for i in range(1, config.budget.max_rounds + 1)))
+                or bool(recovered_failed)
+            )
         ):
             archived = (
                 directory
                 / "postprocess"
                 / "exports"
-                / f"before-round-{max(int(r['experiment'].split('-')[1]) for r in results):03d}"
+                / f"before-round-{max(int(r['experiment'].split('-')[1]) for r in (recovered_failed or results)):03d}"
             )
             with store.connection:
                 store._set("postprocess_continuation", {"prior_export": str(archived), "summary": previous})

@@ -226,7 +226,7 @@ def combine_knowledge(request: KnowledgeInput, outputs: Sequence[KnowledgeBundle
 def diagnosis_handoff(evidence):
     """The diagnosis instance owns the exploration policy; every harness sees the same facts."""
     return ReasoningHandoff(
-        name="diagnosis", evidence=evidence, exploration_calls=6, submission_calls=2, phase_seconds=120,
+        name="diagnosis", evidence=evidence, exploration_calls=6, submission_calls=2, phase_seconds=360,
         tool_name="submit_diagnosis", summary_field="interpretation",
         instructions="Exploration ended. Use submit_diagnosis exactly once. Cite supplied evidence IDs. "
             "Separate measured observations from interpretation and testable hypotheses. Report unresolved facts in "

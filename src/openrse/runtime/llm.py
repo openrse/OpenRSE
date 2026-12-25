@@ -141,7 +141,8 @@ def schema_feedback(error, secrets=()):
     if issue["type"] in {"observation_contract", "selected_probe_mismatch", "selected_action_mismatch",
                          "selected_probe_observation_mismatch", "execution_contract",
                          "unbound_execution_blocker", "wrong_execution_constraint_value",
-                         "unknown_hard_constraint", "missing_blocker_evidence", "ready_with_blocking_evidence"}:
+                         "unknown_hard_constraint", "missing_blocker_evidence", "ready_with_blocking_evidence",
+                         "reusable_method_contract"}:
         feedback["correction"] = issue["msg"][:1000]
     return redact(feedback, secrets)
 
@@ -154,7 +155,17 @@ def response_cost(litellm: Any, response: Any, model_name: str) -> float | None:
         return None
 
 
-class InvalidPlanOutput(ValueError):
+class FormatCorrectionExhausted(ValueError):
+    """Structured error raised when JsonReasoner exhausts format correction."""
+
+    def __init__(self, message: str, *, task: str = "", issue: dict | None = None, attempt_id: str | None = None):
+        super().__init__(message)
+        self.task = task
+        self.issue = dict(issue or {})
+        self.attempt_id = attempt_id
+
+
+class InvalidPlanOutput(FormatCorrectionExhausted):
     """A regenerated plan still could not be parsed as JSON."""
 
 
@@ -179,11 +190,14 @@ class JsonReasoner:
             {"role": "user", "content": json.dumps({"task": task, "input": payload,
              "schema": response_type.model_json_schema()}, ensure_ascii=False, default=str)},
         ]
+        last_attempt_id: str | None = None
         for attempt in range(3 if task == "build_plan" else 2):
             def request():
+                nonlocal last_attempt_id
                 self.ledger.check()
                 request_kwargs = kwargs | {"timeout": min(self.config.timeout_seconds, self.ledger.remaining_seconds())}
                 attempt_id = begin_provider(self.ledger, f"{task}/{attempt+1}")
+                last_attempt_id = attempt_id
                 try:
                     response = litellm.completion(model=self.config.model_name, messages=messages, **request_kwargs)
                 except Exception as exc:
@@ -201,10 +215,15 @@ class JsonReasoner:
                 issue = schema_feedback(exc, secrets)
                 if attempt:
                     if task != "build_plan":
-                        raise ValueError(f"Invalid JSON response for {task} after one format correction.") from None
+                        raise FormatCorrectionExhausted(
+                            f"Invalid JSON response for {task} after one format correction.",
+                            task=task, issue=issue, attempt_id=last_attempt_id,
+                        ) from None
                     if issue["schema_error_type"] == "json_invalid" and issue["schema_location"] == "result":
                         if attempt == 2:
-                            raise InvalidPlanOutput(json.dumps(issue)) from None
+                            raise InvalidPlanOutput(
+                                json.dumps(issue), task=task, issue=issue, attempt_id=last_attempt_id,
+                            ) from None
                         messages = messages[:2] + [{
                             "role": "user",
                             "content": "Regenerate the plan from the original input. Return one complete JSON object "
