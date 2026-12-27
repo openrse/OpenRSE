@@ -65,6 +65,7 @@ def data_context(task, scenario, manifest, *, training_mode="retrain"):
         formal = {
             "source": "original train_data/dataset/{rec_val,src_val}.pkl",
             "population": "All recommendation and search validation rows, using the frozen candidate pools. Inference receives blinded requests with sorted candidate IDs; the scorer restores their canonical identity/order.",
+            "history": "User profiles retain every event whose timestamp is strictly before the user's earliest formal recommendation/search validation timestamp; later events and their outcomes stay hidden.",
         }
     else:
         raise ValueError(f"Unknown task data context: {task}")

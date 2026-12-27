@@ -214,7 +214,21 @@ def kindle(data, view, training):
     profiles = pd.read_pickle(src / "vocab/user_vocab.pkl")
     permitted = {}
     for user, profile in profiles.items():
-        n = bound.get(user, {})
+        cutoff = None if training else first_formal.get(user)
+        if cutoff is not None and not pd.isna(cutoff):
+            # Formal histories must include every event strictly before the
+            # earliest formal request, including the last training event those
+            # rows' own rec_his counts do not include yet.
+            visible = {
+                "rec": sum(ts < cutoff for ts in profile["rec_his_ts"]),
+                "src": sum(ts < cutoff for ts in profile["src_session_his_ts"]),
+            }
+        else:
+            n = bound.get(user, {})
+            visible = {
+                "rec": int(n.get("rec_his", 0)),
+                "src": int(n.get("src_session_his", 0)),
+            }
         sanitized = {"user_id": profile["user_id"]}
         for field in (
             "rec_his",
@@ -225,11 +239,7 @@ def kindle(data, view, training):
             "src_session_his_ts",
         ):
             sanitized[field] = profile[field][
-                : int(
-                    n.get(
-                        "rec_his" if field.startswith("rec") else "src_session_his", 0
-                    )
-                )
+                : visible["rec" if field.startswith("rec") else "src"]
             ]
         profiles[user] = sanitized
         for session, item in zip(sanitized["src_session_his"], sanitized["src_his"]):
