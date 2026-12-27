@@ -375,7 +375,11 @@ def postprocess(config, directory, *, registry=None):
             "run_dir": str(directory),
             "postprocessed": results,
             "budget": ledger.snapshot(),
-            "complete": all(r["status"] in {"completed", "already_complete"} for r in results),
+            # Empty journals (baseline-only, non-measured, or interrupted runs) are not complete;
+            # the CLI maps this flag directly to its exit status, and all([]) would be True.
+            "complete": bool(results) and all(
+                r["status"] in {"completed", "already_complete"} for r in results
+            ),
         }
         write_json(directory / "postprocess" / "summary.json", summary)
         return summary
