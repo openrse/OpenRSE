@@ -5,10 +5,10 @@ from pathlib import Path
 from openrse.contracts import CommandSpec
 from openrse.tasks.base import InvalidProposalAction
 from openrse.runtime.jobs import InterruptedJobError, _read_receipt
-from openrse.runtime.workspace import source_digest
+from openrse.runtime.workspace import SOURCE_PATTERNS, source_digest
 from .provenance import REVISION, file_hash, input_fingerprint, launcher_definition
 from .settings import InvalidSettingsAction, settings_patch, validate_settings
-from .source import PROTECTED, SOURCE_PATTERNS, check_changes
+from .source import PROTECTED, check_changes
 from .execution import execution_protocol_id
 
 

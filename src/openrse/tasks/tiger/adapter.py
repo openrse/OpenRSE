@@ -10,7 +10,7 @@ from openrse.contracts import CommandSpec
 from openrse.runtime.context import source_snapshot
 from openrse.tasks.autorse.source import allowed
 from openrse.tasks.autorse.execution import execution_protocol_id, read_request, resolve_execution, validate_execution_receipt
-from openrse.runtime.workspace import source_digest
+from openrse.runtime.workspace import SOURCE_SUFFIXES, source_digest
 from .protocol import file_hash, input_fingerprint, load_manifest, protocol_id
 
 
@@ -114,7 +114,7 @@ class TigerTaskAdapter:
     def editable_files(self, scenario, workspace=None, *, suffixes=None):
         from openrse.tasks.autorse.source import RESERVED, files as workspace_files
         root = Path(workspace if workspace is not None else scenario.repository).resolve()
-        allowed_suffixes = set(suffixes) if suffixes is not None else {".py", ".json", ".yaml", ".yml"}
+        allowed_suffixes = set(suffixes) if suffixes is not None else set(SOURCE_SUFFIXES)
         if scenario.source_mode != "source":
             return {
                 name: root / name

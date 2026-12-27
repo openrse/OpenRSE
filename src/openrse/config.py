@@ -84,7 +84,8 @@ def check_task_runtime(config: AppConfig, *, baseline_only=False):
 def preview_definition(config: AppConfig):
     """Describe resolved permissions and distinguish portable protocol IDs from bound IDs."""
     import json
-    from openrse.tasks.autorse.source import PROTECTED, SOURCE_PATTERNS
+    from openrse.runtime.workspace import SOURCE_PATTERNS
+    from openrse.tasks.autorse.source import PROTECTED
     scenario = config.scenario
     definition = scenario.model_dump(mode="json")
     manifest = scenario.task_manifest

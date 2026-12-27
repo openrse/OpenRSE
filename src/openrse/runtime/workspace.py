@@ -17,6 +17,8 @@ EXCLUDED_DIRECTORIES = {
     "outputs", "artifacts", "working", "runs",
 }
 EXCLUDED_SUFFIXES = {".pyc", ".pyo"}
+SOURCE_SUFFIXES = (".py", ".json", ".yaml", ".yml")
+SOURCE_PATTERNS = tuple(f"*{suffix}" for suffix in SOURCE_SUFFIXES)
 
 
 def file_digest(path: Path) -> str:

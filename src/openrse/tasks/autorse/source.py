@@ -8,7 +8,6 @@ import os
 
 from .provenance import file_hash, strict_files
 
-SOURCE_PATTERNS = ("*.py", "*.json", "*.yaml", "*.yml")
 PROTECTED = {
     "hstu": ("common.py", "evaluate.py", "submit.py", "popularity_submission.py"),
     "intsr": ("predict.py", "utils/dataset.py", "utils/sampler.py", "utils/const.py"),
@@ -70,6 +69,9 @@ def differences(parent, candidate):
 
 
 def check_changes(task, parent, candidate, permissions):
+    # Standalone workers also import this module without the controller package.
+    from openrse.runtime.workspace import SOURCE_PATTERNS, SOURCE_SUFFIXES
+
     changed = differences(parent, candidate)
     for name in sorted(changed):
         parts = Path(name).parts
@@ -80,15 +82,17 @@ def check_changes(task, parent, candidate, permissions):
             or not allowed(name, permissions or SOURCE_PATTERNS)
         ):
             raise ValueError(f"Source path outside this task's writable scope: {name}")
-        if Path(name).suffix not in {".py", ".json", ".yaml", ".yml"}:
+        if Path(name).suffix not in SOURCE_SUFFIXES:
             raise ValueError(f"Unexpected algorithm source file type: {name}")
     return changed
 
 
 def editable_files(task, root, permissions=None, *, suffixes=None):
     """Return regular candidate files inside the task's writable source scope."""
+    from openrse.runtime.workspace import SOURCE_PATTERNS, SOURCE_SUFFIXES
+
     root = Path(root).resolve()
-    allowed_suffixes = set(suffixes) if suffixes is not None else {".py", ".json", ".yaml", ".yml"}
+    allowed_suffixes = set(suffixes) if suffixes is not None else set(SOURCE_SUFFIXES)
     result = {}
     for name, path in sorted(files(root).items()):
         parts = Path(name).parts

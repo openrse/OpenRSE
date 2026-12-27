@@ -70,7 +70,8 @@ def input_fingerprint(root):
 
 
 def prepared_source_manifest(data, spec, requirements):
-    from .source import PROTECTED, SOURCE_PATTERNS
+    from openrse.runtime.workspace import SOURCE_PATTERNS
+    from .source import PROTECTED
 
     entries = {
         "hstu": ("train.py", "evaluate.py:recommend", "validation/user_ids.npy"),
