@@ -9,6 +9,7 @@ import os
 from .provenance import file_hash, strict_files
 
 SOURCE_PATTERNS = ("*.py", "*.json", "*.yaml", "*.yml")
+SOURCE_SUFFIXES = (".py", ".json", ".yaml", ".yml")
 PROTECTED = {
     "hstu": ("common.py", "evaluate.py", "submit.py", "popularity_submission.py"),
     "intsr": ("predict.py", "utils/dataset.py", "utils/sampler.py", "utils/const.py"),
@@ -80,7 +81,7 @@ def check_changes(task, parent, candidate, permissions):
             or not allowed(name, permissions or SOURCE_PATTERNS)
         ):
             raise ValueError(f"Source path outside this task's writable scope: {name}")
-        if Path(name).suffix not in {".py", ".json", ".yaml", ".yml"}:
+        if Path(name).suffix not in SOURCE_SUFFIXES:
             raise ValueError(f"Unexpected algorithm source file type: {name}")
     return changed
 
@@ -88,7 +89,7 @@ def check_changes(task, parent, candidate, permissions):
 def editable_files(task, root, permissions=None, *, suffixes=None):
     """Return regular candidate files inside the task's writable source scope."""
     root = Path(root).resolve()
-    allowed_suffixes = set(suffixes) if suffixes is not None else {".py", ".json", ".yaml", ".yml"}
+    allowed_suffixes = set(suffixes) if suffixes is not None else set(SOURCE_SUFFIXES)
     result = {}
     for name, path in sorted(files(root).items()):
         parts = Path(name).parts

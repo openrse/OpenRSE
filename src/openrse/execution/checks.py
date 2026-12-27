@@ -20,6 +20,7 @@ from openrse.runtime.research_context import evidence_artifact_files
 from openrse.runtime.research_context import research_context, check_fixture_context
 from openrse.runtime.submission import DelegatedTaskError
 from openrse.runtime.workspace import file_digest, source_digest
+from openrse.tasks.autorse.source import SOURCE_SUFFIXES
 from openrse.workflow import InterruptedStepError, write_json
 
 
@@ -195,7 +196,7 @@ def _program(services, task, payload, response_type=CheckProgram):
 def source_diff(parent, candidate):
     result = {}
     for name in sorted({p.relative_to(root).as_posix() for root in (parent, candidate)
-                        for p in root.rglob("*") if p.is_file() and p.suffix in {".py", ".json", ".yaml"}
+                        for p in root.rglob("*") if p.is_file() and p.suffix in SOURCE_SUFFIXES
                         and not {"__pycache__", ".git"}.intersection(p.relative_to(root).parts)}):
         before = (parent / name).read_text(encoding="utf-8", errors="replace") if (parent / name).is_file() else ""
         after = (candidate / name).read_text(encoding="utf-8", errors="replace") if (candidate / name).is_file() else ""
