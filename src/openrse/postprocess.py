@@ -353,13 +353,12 @@ def postprocess(config, directory, *, registry=None):
             r for r in results
             if r["status"] == "completed" and r.get("experiment") in failed_experiments
         ]
-        if (
-            previous.get("stop_reason") == "evolution_failed"
-            and store.get("status") == "partial"
-            and (
-                (any(r["status"] == "completed" for r in results)
-                 and any(not store.get(f"round:{i:03d}:complete") for i in range(1, config.budget.max_rounds + 1)))
-                or bool(recovered_failed)
+        if store.get("status") == "partial" and (
+            bool(recovered_failed)
+            or (
+                previous.get("stop_reason") == "evolution_failed"
+                and any(r["status"] == "completed" for r in results)
+                and any(not store.get(f"round:{i:03d}:complete") for i in range(1, config.budget.max_rounds + 1))
             )
         ):
             archived = (

@@ -217,7 +217,6 @@ class ResearchOrchestrator:
                                     "issue": getattr(exc, "issue", None),
                                     "budget": ledger.snapshot(),
                                 })
-                                store._set(f"round:{round_id}:complete", True)
                             stop_reason = policy.should_stop(number)
                             if stop_reason is not None:
                                 reason = stop_reason
@@ -549,7 +548,13 @@ class ResearchOrchestrator:
                   "evaluated": sum(evaluated(result) for result in candidates)}
         baseline = state["result:baseline"]["metrics"][metric]
         delta = champion.metrics[metric] - baseline
-        partial = reason in {"evolution_failed", "framework_error"} or any(r.get("analysis_status") == "failed" and not state.get("postprocess:"+r["experiment_id"]) for r in results)
+        skipped_evolution = any(
+            state.get(f"round:{i:03d}:evolution_error") and not state.get(f"round:{i:03d}:complete")
+            for i in range(1, self.config.budget.max_rounds + 1)
+        )
+        partial = (reason in {"evolution_failed", "framework_error"}
+                   or skipped_evolution
+                   or any(r.get("analysis_status") == "failed" and not state.get("postprocess:"+r["experiment_id"]) for r in results))
         if self.config.scenario.source_mode == "source":
             partial = partial or counts["evaluated"] < counts["planned"] or any(
                 r.get("disposition") == "measured" and r.get("analysis_status") != "complete"
