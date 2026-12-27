@@ -1,10 +1,25 @@
 """Stable self-evolution steps with method-independent output checks."""
 
+import hashlib
+import json
+
 from openrse.contracts import DistilledExperience, EvidenceBundle, UpdateReceipt
 from openrse.evolution.interfaces import DistillInput, EvidenceInput, UpdateInput
 from openrse.methods import WorkflowStep
 from dataclasses import replace
 from openrse.runtime.workspace import file_digest
+
+
+def update_input_sha256(request: UpdateInput) -> str:
+    """Fingerprint the complete apply_update request to reject stale publications."""
+    payload = {
+        "ctx": request.ctx.model_dump(mode="json"),
+        "result": request.result.model_dump(mode="json"),
+        "evidence": request.evidence.model_dump(mode="json"),
+        "experience": request.experience.model_dump(mode="json"),
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
 class SelectEvidenceStep(WorkflowStep[EvidenceInput, EvidenceBundle]):
@@ -40,6 +55,7 @@ class ApplyUpdateStep(WorkflowStep[UpdateInput, UpdateReceipt]):
         def publish(request):
             result = request.result
             key = f"capability_publication:{result.experiment_id}"
+            fingerprint = update_input_sha256(request)
             with services.store.stage_updates() as stage:
                 method = registry.bind(self.spec, replace(services, store=stage), self.output_adapter.validate_python)
                 receipt = method(request)
@@ -50,7 +66,8 @@ class ApplyUpdateStep(WorkflowStep[UpdateInput, UpdateReceipt]):
                     capabilities[update.target] = update.model_dump(mode="json")
                     hashes.update({str(path): file_digest(path) for path in update.artifacts.values()})
                 stage.set("capabilities", capabilities)
-                stage.set(key, {"method": self.identity, "source": result.code_version, "hashes": hashes,
+                stage.set(key, {"method": self.identity, "source": result.code_version,
+                                "input_sha256": fingerprint, "hashes": hashes,
                                 "output": receipt.model_dump(mode="json")})
             return receipt
         self.method = publish
@@ -61,7 +78,7 @@ class ApplyUpdateStep(WorkflowStep[UpdateInput, UpdateReceipt]):
         key = f"step:{scope_id or request.ctx.round_id}:{self.name}"
         saved = store.get(key)
         published = store.get(f"capability_publication:{request.result.experiment_id}")
-        if published:
+        if published and published.get("input_sha256") == update_input_sha256(request):
             from pathlib import Path
             if (published["method"] != self.identity or published["source"] != request.result.code_version
                     or any(file_digest(Path(path)) != digest for path, digest in published["hashes"].items())):

@@ -14,6 +14,7 @@ from openrse.contracts import (
     ResearchContext,
 )
 from openrse.evolution.flow import EvolutionModule
+from openrse.evolution.steps import update_input_sha256
 from openrse.evolution.interfaces import DistillInput, EvidenceInput, UpdateInput
 from openrse.execution.flow import ExecutionModule, _artifact_files, _file_hashes, _location
 from openrse.execution.interfaces import AnalysisInput
@@ -243,8 +244,7 @@ def postprocess(config, directory, *, registry=None):
                 if original and original["method"] != step.identity:
                     raise ValueError("Postprocessing step changed implementation")
                 published = step.name == "apply_update" and store.get("capability_publication:" + exp)
-                if published:
-
+                if published and published.get("input_sha256") == update_input_sha256(request):
                     if (
                         published["source"] != result.code_version
                         or published["method"] != step.identity
