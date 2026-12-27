@@ -354,6 +354,14 @@ class ResearchOrchestrator:
                     store.set(blocked_key, blocked)
                 except InvalidProposalAction as exc:
                     from openrse.execution.interfaces import InvalidObservationPlan
+                    # Only model correction exhaustion is eligible, never a direct adapter rejection.
+                    cause = exc.__cause__
+                    if (self.config.round_failure_policy == "continue"
+                            and isinstance(exc, InvalidObservationPlan)
+                            and isinstance(cause, FormatCorrectionExhausted)
+                            and cause.task == "build_plan"
+                            and cause.issue.get("schema_error_type") == "observation_contract"):
+                        raise cause from None
                     failed_step = "build_plan" if isinstance(exc, InvalidObservationPlan) else "generate_proposals"
                     blocked = {"reason": str(exc), "evidence": [f"step:{ctx.round_id}:{failed_step}"]}
                     store.set(blocked_key, blocked)

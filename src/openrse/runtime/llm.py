@@ -231,8 +231,13 @@ class JsonReasoner:
                         }]
                         continue
                     from openrse.execution.interfaces import InvalidObservationPlan
-                    raise InvalidObservationPlan("Planning failed before handoff after one correction: "
-                        + json.dumps(issue)) from None
+                    error = InvalidObservationPlan("Planning failed before handoff after one correction: "
+                                                   + json.dumps(issue))
+                    if issue["schema_error_type"] == "observation_contract":
+                        raise error from FormatCorrectionExhausted(
+                            json.dumps(issue), task=task, issue=issue, attempt_id=last_attempt_id,
+                        )
+                    raise error from None
                 messages.append({"role": "assistant", "content": content if isinstance(content, str) else ""})
                 messages.append({"role": "user", "content": "The response was not valid for the supplied JSON schema. "
                                  + json.dumps(issue) + " Recheck that field and all request-specific schema constraints. "
