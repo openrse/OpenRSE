@@ -17,6 +17,14 @@ def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, allow_nan=False, sort_keys=True)
 
 
+class MemoryUpdateConflict(ValueError):
+    """An existing update_id was submitted with different effective memory records."""
+
+    def __init__(self, update_id: str, message: str):
+        self.update_id = update_id
+        super().__init__(message)
+
+
 class RunStore:
     """Persist control state and evidence; large artifacts live beside this database.
 
@@ -155,30 +163,62 @@ class RunStore:
             for row in rows
         ]
 
+    def _effective_memory_records(self, update_id: str) -> list[dict[str, Any]]:
+        rows = self.connection.execute(
+            "SELECT record FROM memories WHERE update_id=? ORDER BY rowid", (update_id,)
+        ).fetchall()
+        return [json.loads(row["record"]) for row in rows]
+
+    @staticmethod
+    def _normalize_memory_records(update_id: str, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        normalized = []
+        for index, record in enumerate(records):
+            memory_id = record.get("memory_id") or f"{update_id}:{index}"
+            normalized.append(dict(record, memory_id=memory_id))
+        return normalized
+
+    @staticmethod
+    def _same_memory_records(existing: list[dict[str, Any]], requested: list[dict[str, Any]]) -> bool:
+        if len(existing) != len(requested):
+            return False
+        return sorted(existing, key=lambda row: str(row.get("memory_id"))) == sorted(
+            requested, key=lambda row: str(row.get("memory_id"))
+        )
+
     def apply_memory(self, update_id: str, records: list[dict[str, Any]]) -> bool:
         """Apply an evolution update once, atomically with its version and records.
 
-        Reapplying the same update is a no-op. A conflicting memory ID in a new
+        Reapplying the same update_id with identical effective records is a no-op.
+        The same update_id with different records raises MemoryUpdateConflict and
+        leaves the effective memory untouched. A conflicting memory ID in a new
         update is an error; the entire new update is rolled back.
         """
         self._writeable()
         if not update_id:
             raise ValueError("update_id must not be empty")
+        normalized = self._normalize_memory_records(update_id, records)
         with self.connection:
-            if self.connection.execute(
-                "SELECT 1 FROM memory_updates WHERE update_id=?", (update_id,)
-            ).fetchone():
+            existing = self.connection.execute(
+                "SELECT version FROM memory_updates WHERE update_id=?", (update_id,)
+            ).fetchone()
+            if existing:
+                effective = self._effective_memory_records(update_id)
+                if not self._same_memory_records(effective, normalized):
+                    raise MemoryUpdateConflict(
+                        update_id,
+                        f"update_id conflict for {update_id!r}: requested records differ from "
+                        f"effective memory applied at version {existing['version']}; "
+                        "keeping the original memory and publication",
+                    )
                 return False
             version = self.get("memory_version", 0) + 1
             self.connection.execute(
                 "INSERT INTO memory_updates(update_id,version) VALUES (?,?)", (update_id, version)
             )
-            for index, record in enumerate(records):
-                memory_id = record.get("memory_id") or f"{update_id}:{index}"
-                stored = dict(record, memory_id=memory_id)
+            for stored in normalized:
                 self.connection.execute(
                     "INSERT INTO memories(memory_id,update_id,record) VALUES (?,?,?)",
-                    (memory_id, update_id, _json(stored)),
+                    (stored["memory_id"], update_id, _json(stored)),
                 )
             self._set("memory_version", version)
             self._event("memory_updated", {"update_id": update_id, "version": version,
@@ -252,7 +292,14 @@ class RunStore:
                                  "memory_updates": "update_id,version"}
                 before = {name: db.execute(f"SELECT COALESCE(MAX(rowid),0) FROM {name}").fetchone()[0]
                           for name in append_tables}
-                yield staged
+                try:
+                    yield staged
+                except MemoryUpdateConflict as exc:
+                    self.add_event("memory_update_conflict", {
+                        "update_id": exc.update_id,
+                        "error": str(exc),
+                    })
+                    raise
                 with self.connection:
                     rows = db.execute("SELECT state.key,state.value FROM state JOIN changed_keys USING(key)")
                     self.connection.executemany("INSERT INTO state VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", rows)
