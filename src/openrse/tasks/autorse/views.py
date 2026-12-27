@@ -117,8 +117,7 @@ def kuaisar(data, view, training):
             [pl.lit(0).cast(schema[k]).alias(k) for k in outcomes if k in schema]
         )
 
-    # Retain genuine past behavior, zeroing the entire future event row while
-    # preserving row offsets used by all sequence samples.
+    # Keep event offsets stable for both the training and formal loaders.
     cutoff = (
         pl.scan_parquet(source / "samples_train.parquet")
         .group_by("user_id")
@@ -145,17 +144,16 @@ def kuaisar(data, view, training):
         hidden = pl.col("_cutoff").is_null() | (
             pl.col("timestamp") >= pl.col("_cutoff")
         )
-        history = joined.select(
-            [
-                pl.when(hidden)
-                .then(pl.lit(0).cast(schema[field]))
-                .otherwise(pl.col(field))
-                .alias(field)
-                if field in outcomes
-                else pl.col(field)
-                for field in schema
-            ]
-        )
+        # KuaiSAR redacts search_action on held-out recommendation events.
+        # A search event (source=1) carries a genuine historical query action.
+        masks = {field: hidden for field in outcomes}
+        masks["search_action"] = hidden & (pl.col("source") != 1).fill_null(True)
+        history = joined.select([
+            pl.when(masks[field]).then(pl.lit(0).cast(dtype))
+            .otherwise(pl.col(field)).alias(field)
+            if field in masks else pl.col(field)
+            for field, dtype in schema.items()
+        ])
     history.sink_parquet(dst / "events.parquet")
     if training:
         samples = pl.scan_parquet(source / "samples_train.parquet").with_row_index(

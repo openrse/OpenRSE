@@ -55,7 +55,7 @@ def data_context(task, scenario, manifest, *, training_mode="retrain"):
         formal = {
             "source": "original processed/samples_val.parquet, click labels",
             "population": "The first 204800 original validation rows, as fixed by this task protocol; this is not the whole upstream validation file.",
-            "history": "Original event rows before each request are retained for sequence features; click/like/follow/forward are zeroed at or after each user's latest training timestamp (or on every row when the user has no training timestamp), while search_action and source remain historical features. history_end keeps every history strictly before the label.",
+            "history": "Read only events before history_end. At or after each user's latest training timestamp (all rows if absent), click, like, follow and forward are masked. search_action is also masked there except on search events (source=1). Event identity, timestamp and source are preserved.",
         }
     elif task == "intsr":
         monitor = {
