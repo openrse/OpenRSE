@@ -251,22 +251,33 @@ class ResearchOrchestrator:
                     store.finish_run(summary)
                     return summary
             except BaseException as exc:
-                store.set("status", "interrupted" if isinstance(exc, KeyboardInterrupt) or getattr(exc, "resumable_check", False) else "failed")
-                store.add_event("controller_error", {"error_type": type(exc).__name__})
+                self._record_controller_error(store, exc)
                 raise
-            if (not baseline_only and (reason == "max_rounds" or getattr(policy, "allows_holdout", lambda r: False)(reason))
-                    and hasattr(adapter, "holdout_command") and not store.get("holdout")):
-                winner = ExperimentResult.model_validate(store.get("champion"))
-                holdout = self.run_dir / "holdout"
-                holdout.mkdir(exist_ok=True)
-                shutil.copy2(winner.artifacts.files["checkpoint"],holdout / "checkpoint.npz")
-                receipt = services.jobs.run(adapter.holdout_command(winner.artifacts.workspace,holdout),
-                                            holdout / "job", supervised=True)
-                if receipt.returncode or receipt.timed_out:
-                    raise RuntimeError("Final held-out evaluation failed")
-                store.set("holdout", json.loads((holdout / "test.json").read_text()) | {"candidate":winner.experiment_id})
-            store.set("export_reason", reason)
-            return self._publish(store, reason)
+            # Holdout and publication belong to the same controller error boundary
+            # as the research loop; leaving them outside previously stranded runs
+            # in status=running with no controller_error event.
+            try:
+                if (not baseline_only and (reason == "max_rounds" or getattr(policy, "allows_holdout", lambda r: False)(reason))
+                        and hasattr(adapter, "holdout_command") and not store.get("holdout")):
+                    winner = ExperimentResult.model_validate(store.get("champion"))
+                    holdout = self.run_dir / "holdout"
+                    holdout.mkdir(exist_ok=True)
+                    shutil.copy2(winner.artifacts.files["checkpoint"],holdout / "checkpoint.npz")
+                    receipt = services.jobs.run(adapter.holdout_command(winner.artifacts.workspace,holdout),
+                                                holdout / "job", supervised=True)
+                    if receipt.returncode or receipt.timed_out:
+                        raise RuntimeError("Final held-out evaluation failed")
+                    store.set("holdout", json.loads((holdout / "test.json").read_text()) | {"candidate":winner.experiment_id})
+                store.set("export_reason", reason)
+                return self._publish(store, reason)
+            except BaseException as exc:
+                self._record_controller_error(store, exc)
+                raise
+
+    @staticmethod
+    def _record_controller_error(store, exc):
+        store.set("status", "interrupted" if isinstance(exc, KeyboardInterrupt) or getattr(exc, "resumable_check", False) else "failed")
+        store.add_event("controller_error", {"error_type": type(exc).__name__})
 
     _PROPOSAL_FORMAT_STEPS = frozenset({"generate_proposals", "select_proposal", "build_plan"})
 
