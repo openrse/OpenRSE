@@ -22,7 +22,7 @@ from openrse.store import RunStore
 from openrse.tasks import get_adapter
 from openrse.tasks import AUTORSE_ADAPTERS
 from openrse.tasks.base import InvalidProposalAction
-from openrse.runtime.jobs import LocalJobRunner
+from openrse.runtime.jobs import LocalJobRunner, _read_receipt
 from openrse.runtime.workspace import copy_workspace, file_digest, source_digest
 from openrse.workflow import write_json
 
@@ -264,7 +264,7 @@ class ResearchOrchestrator:
                     holdout.mkdir(exist_ok=True)
                     shutil.copy2(winner.artifacts.files["checkpoint"],holdout / "checkpoint.npz")
                     receipt = services.jobs.run(adapter.holdout_command(winner.artifacts.workspace,holdout),
-                                                holdout / "job", supervised=True)
+                                                self._holdout_job_directory(holdout), supervised=True)
                     if receipt.returncode or receipt.timed_out:
                         raise RuntimeError("Final held-out evaluation failed")
                     store.set("holdout", json.loads((holdout / "test.json").read_text()) | {"candidate":winner.experiment_id})
@@ -273,6 +273,39 @@ class ResearchOrchestrator:
             except BaseException as exc:
                 self._record_controller_error(store, exc)
                 raise
+
+    @staticmethod
+    def _holdout_job_directory(holdout: Path) -> Path:
+        """Pick the job directory for the next holdout attempt.
+
+        The first attempt keeps ``holdout/job``. A terminal failed/timed-out
+        receipt is retained for audit and the next attempt uses ``job-1``,
+        ``job-2``, ...; absent, running or successful receipts reuse their
+        directory so resume rejoins or replays the existing attempt.
+        """
+        attempts = []
+        if (holdout / "job").is_dir():
+            attempts.append((0, holdout / "job"))
+        for child in holdout.iterdir():
+            suffix = child.name[4:]
+            if child.is_dir() and child.name.startswith("job-") and suffix.isdigit():
+                attempts.append((int(suffix), child))
+        if not attempts:
+            return holdout / "job"
+        index, latest = max(attempts)
+        receipt_path = latest / "receipt.json"
+        if not receipt_path.is_file():
+            return latest
+        try:
+            receipt = _read_receipt(receipt_path)
+        except (OSError, ValueError):
+            return latest
+        if not isinstance(receipt, dict) or receipt.get("status") not in {"failed", "timed_out"}:
+            return latest
+        index += 1
+        while (holdout / f"job-{index}").exists():
+            index += 1
+        return holdout / f"job-{index}"
 
     @staticmethod
     def _record_controller_error(store, exc):
