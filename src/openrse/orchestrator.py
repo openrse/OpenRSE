@@ -263,16 +263,66 @@ class ResearchOrchestrator:
                     holdout = self.run_dir / "holdout"
                     holdout.mkdir(exist_ok=True)
                     shutil.copy2(winner.artifacts.files["checkpoint"],holdout / "checkpoint.npz")
-                    receipt = services.jobs.run(adapter.holdout_command(winner.artifacts.workspace,holdout),
-                                                self._holdout_job_directory(holdout), supervised=True)
-                    if receipt.returncode or receipt.timed_out:
-                        raise RuntimeError("Final held-out evaluation failed")
-                    store.set("holdout", json.loads((holdout / "test.json").read_text()) | {"candidate":winner.experiment_id})
+                    score = self._run_holdout(services.jobs, adapter, winner, holdout)
+                    store.set("holdout", score | {"candidate":winner.experiment_id})
                 store.set("export_reason", reason)
                 return self._publish(store, reason)
             except BaseException as exc:
                 self._record_controller_error(store, exc)
                 raise
+
+    def _run_holdout(self, jobs, adapter, winner, holdout: Path) -> dict:
+        """Run one holdout attempt whose receipt, checkpoint and score share a directory."""
+        workspace = winner.artifacts.workspace
+        attempt = self._holdout_job_directory(holdout)
+        receipt_path = attempt / "receipt.json"
+        existing = None
+        if receipt_path.is_file():
+            try:
+                parsed = _read_receipt(receipt_path)
+            except (OSError, ValueError):
+                parsed = None
+            if isinstance(parsed, dict):
+                existing = parsed
+        command = None
+        legacy = False
+        if existing is not None:
+            candidate = adapter.holdout_command(workspace, attempt)
+            if self._receipt_matches_command(existing, candidate):
+                command = candidate
+            else:
+                legacy_command = adapter.holdout_command(workspace, holdout)
+                # Before per-attempt directories, only ``holdout/job`` existed and
+                # shared ``holdout/test.json``. Later job-N dirs are not trusted to
+                # claim that shared file because a failed earlier attempt may own it.
+                if attempt.name == "job" and self._receipt_matches_command(existing, legacy_command):
+                    legacy, command = True, legacy_command
+                else:
+                    command = candidate
+        if not legacy:
+            attempt.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(winner.artifacts.files["checkpoint"], attempt / "checkpoint.npz")
+            if command is None:
+                command = adapter.holdout_command(workspace, attempt)
+        if legacy and existing.get("status") == "success":
+            score_path = attempt / "test.json"
+            if not score_path.is_file():
+                score_path = holdout / "test.json"
+        else:
+            receipt = jobs.run(command, attempt, supervised=True)
+            if receipt.returncode or receipt.timed_out:
+                raise RuntimeError("Final held-out evaluation failed")
+            score_path = attempt / "test.json"
+            if legacy and not score_path.is_file():
+                score_path = holdout / "test.json"
+        if not score_path.is_file():
+            raise RuntimeError("Final held-out evaluation failed: missing test.json")
+        return json.loads(score_path.read_text(encoding="utf-8"))
+
+    @staticmethod
+    def _receipt_matches_command(receipt: dict, command) -> bool:
+        return (receipt.get("argv") == command.argv
+                and receipt.get("cwd") == str(command.cwd.resolve()))
 
     @staticmethod
     def _holdout_job_directory(holdout: Path) -> Path:
