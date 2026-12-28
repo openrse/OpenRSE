@@ -219,7 +219,7 @@ def workflow(root, name, number=None, node="resolve_scope"):
     # Proposal steps persist to SQLite before plan.json creates a round folder.
     round_numbers = {int(p.name) for p in (directory / "rounds").glob("[0-9][0-9][0-9]") if p.is_dir()}
     for event in events:
-        identifier = event.get("details", {}).get("round_id", "")
+        identifier = as_dict(event.get("details")).get("round_id", "")
         if isinstance(identifier, str) and re.fullmatch(r"[0-9]{3}", identifier):
             round_numbers.add(int(identifier))
     rounds = sorted(round_numbers)
@@ -228,7 +228,7 @@ def workflow(root, name, number=None, node="resolve_scope"):
         raise ValueError("无效轮次")
     round_id = f"{number:03d}"
     folder = directory / "rounds" / round_id
-    context = state.get(f"round:{round_id}:context", {})
+    context = as_dict(state.get(f"round:{round_id}:context"))
     active = state.get(f"round:{round_id}:active_plan")
     plan_scope = round_id
     proposal_scope = round_id
@@ -236,36 +236,47 @@ def workflow(root, name, number=None, node="resolve_scope"):
         plan_scope = f"{round_id}:{active}"
         if re.fullmatch(r"exp-\d+-r\d+", active):
             proposal_scope = f"{round_id}:proposal-r{active.rsplit('-r', 1)[1]}"
-    final_result = state.get(f"result:{active}", {}) if active else {}
-    attempt_number = (final_result.get("attempts") or [{}])[-1].get("number", 1)
+    final_result = as_dict(state.get(f"result:{active}")) if active else {}
+    attempts = final_result.get("attempts")
+    last_attempt = attempts[-1] if isinstance(attempts, list) and attempts and isinstance(attempts[-1], dict) else {}
+    attempt_number = last_attempt.get("number", 1)
     attempt_scope = plan_scope if attempt_number == 1 else f"{plan_scope}::attempt-{attempt_number}"
     scopes = dict.fromkeys(NODES, round_id)
     for key in ("resolve_scope", "retrieve_knowledge", "generate_proposals", "select_proposal", "build_plan"):
         scopes[key] = proposal_scope
-    scopes["analyze_repository"] = (final_result.get("attempts") or [{}])[-1].get("evidence", {}).get("repository_scope", plan_scope)
+    scopes["analyze_repository"] = as_dict(last_attempt.get("evidence")).get("repository_scope", plan_scope)
     for key in ("implement_and_check", "run_training", "evaluate", "analyze_result"):
         scopes[key] = attempt_scope
-    selected = {key: state.get(f"step:{scopes[key]}:{key}", {}) for key in NODES}
-    selected_events = [e for e in events if e["kind"] == "step" and e["details"].get("round_id") == round_id]
+    selected = {key: as_dict(state.get(f"step:{scopes[key]}:{key}")) for key in NODES}
+    selected_events = [e for e in events
+        if e.get("kind") == "step" and as_dict(e.get("details")).get("round_id") == round_id]
     statuses = {key: value.get("status", "pending") for key, value in selected.items()}
     for event in selected_events:
-        details = event["details"]
-        if details.get("details", {}).get("scope_id", round_id) == scopes.get(details["step"]):
-            statuses[details["step"]] = details["status"]
+        details = as_dict(event.get("details"))
+        step = details.get("step")
+        if step in statuses and as_dict(details.get("details")).get("scope_id", round_id) == scopes.get(step):
+            statuses[step] = details.get("status")
     outputs = {key: value.get("output") for key, value in selected.items()}
-    training_commits = [{"training_complete": True, "log": value["log"],
-                        "required_checks": "complete" if selected["run_training"].get("status") == "success" else "not_complete"}
-        for key, value in state.items() if key.startswith("training_commit:")
-        and value["identity"]["plan"]["round_id"] == round_id]
-    plan = state.get(f"execution_plan:{active}", {}) if active else json_file(folder / "plan.json")
+    training_commits = []
+    for key, value in state.items():
+        if not key.startswith("training_commit:") or not isinstance(value, dict):
+            continue
+        identity = as_dict(as_dict(value.get("identity")).get("plan"))
+        if identity.get("round_id") != round_id:
+            continue
+        training_commits.append({"training_complete": True, "log": value.get("log"),
+            "required_checks": "complete" if selected["run_training"].get("status") == "success" else "not_complete"})
+    plan = as_dict(state.get(f"execution_plan:{active}")) if active else json_file(folder / "plan.json")
     if number == 0:
-        plan = plan or state.get("execution_plan:baseline", {})
+        plan = plan or as_dict(state.get("execution_plan:baseline"))
     result = final_result or json_file(folder / "result.json")
-    previous = outputs.get("select_proposal") or {}
-    proposals = (outputs.get("generate_proposals") or {}).get("proposals", [])
-    chosen = next((p for p in proposals if p["proposal_id"] == previous.get("proposal_id")), None)
+    previous = as_dict(outputs.get("select_proposal"))
+    proposals = as_dict(outputs.get("generate_proposals")).get("proposals", [])
+    if not isinstance(proposals, list):
+        proposals = []
+    chosen = next((p for p in proposals if isinstance(p, dict) and p.get("proposal_id") == previous.get("proposal_id")), None)
     inputs = {
-        "resolve_scope": {"scenario": state.get("config", {}).get("scenario"), "round_id": round_id},
+        "resolve_scope": {"scenario": as_dict(state.get("config")).get("scenario"), "round_id": round_id},
         "retrieve_knowledge": {"scope": outputs["resolve_scope"], "champion": context.get("champion"), "memories": context.get("memories", [])},
         "generate_proposals": {"scope": outputs["resolve_scope"], "knowledge": outputs["retrieve_knowledge"],
                                "previous_trial": context.get("previous_trial")},
@@ -287,15 +298,18 @@ def workflow(root, name, number=None, node="resolve_scope"):
         links.append("worker.log")
     trends = []
     for key, value in state.items():
-        if key.startswith("result:"):
-            trends.append({"id": value["experiment_id"], "round": int(value["round_id"]), "status": value["status"],
-                "metrics": value.get("metrics", {}), "kind": value["kind"]})
+        if key.startswith("result:") and isinstance(value, dict):
+            try:
+                trends.append({"id": value["experiment_id"], "round": int(value["round_id"]),
+                    "status": value["status"], "metrics": as_dict(value.get("metrics")), "kind": value["kind"]})
+            except (KeyError, TypeError, ValueError):
+                continue
     run = summarize(directory, raw, run_id=name)
     return {"run": run, "timing": workflow_timing(directory, events, run),
         "rounds": rounds or [0], "number": number,
         "phases": PHASES, "statuses": statuses, "trends": sorted(trends, key=lambda p: p["round"]),
         "detail": {"node": node, "label": NODES[node], "input": inputs[node], "output": outputs[node],
-            "checkpoint": selected[node], "events": [e for e in selected_events if e["details"]["step"] == node]},
+            "checkpoint": selected[node], "events": [e for e in selected_events if as_dict(e.get("details")).get("step") == node]},
         "context": context, "result": result, "links": sorted(links), "timeline": events[-150:]}
 
 
