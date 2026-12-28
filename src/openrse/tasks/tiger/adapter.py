@@ -458,6 +458,7 @@ class TigerTaskAdapter:
                     **({"training_launcher": launcher_definition(Path(__file__).with_name("source_protocol.py"), "run_trainer")}
                        if self.mode == "retrain" else {}),
                     "training_mode": self.mode, "editable_paths": scenario.editable_paths or ["."],
+                    "protected": ["train.py"] if self.mode == "fixed_checkpoint" else [],
                     "training_entry": "train.py" if self.mode == "retrain" else None,
                     "prediction_entry": "evaluate.py:recommend", "beam": 30, "top_k": 10,
                     "generation_contract": "recommend must return ten distinct unseen catalog items per supplied history. "
