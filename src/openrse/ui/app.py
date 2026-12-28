@@ -8,6 +8,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
+import yaml
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
@@ -34,8 +35,18 @@ TEXT_TYPES = {".json", ".yaml", ".yml", ".md", ".log", ".txt", ".diff", ".patch"
 RUN_SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\Z")
 
 
+def as_dict(value):
+    return value if isinstance(value, dict) else {}
+
+
 def json_file(path):
-    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    if not path.is_file():
+        return {}
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return as_dict(value)
 
 
 def run_path(root, name):
@@ -70,37 +81,45 @@ def launch_files(directory):
 def summarize(directory, raw=None, *, run_id=None):
     raw = read_run(directory) if raw is None else raw
     state = raw["state"]
-    config = state.get("config", {})
+    config = as_dict(state.get("config"))
     if not config:
         requested = launch_files(directory) / "config.requested.yaml"
         if requested.is_file():
-            config = load_config(requested).model_dump(mode="json")
-    scenario = config.get("scenario", {})
-    summary = state.get("summary", {})
+            try:
+                config = as_dict(load_config(requested).model_dump(mode="json"))
+            except (ValueError, TypeError, KeyError, AttributeError, yaml.YAMLError, OSError):
+                config = {}
+    scenario = as_dict(config.get("scenario"))
+    summary = as_dict(state.get("summary"))
     status = state.get("status", "queued")
     if summary.get("stop_reason") == "cancelled":
         status = "stopped"
     launch = json_file(launch_files(directory) / "launch.json")
     report = json_file(directory / "acceptance.json")
     if report and not summary:
-        phases = [p["status"] for p in report.get("phases", [])]
+        entries = report.get("phases")
+        phases = [p.get("status") for p in entries if isinstance(p, dict)] if isinstance(entries, list) else []
         if "running" in phases:
             status = "running"
         elif any(s in {"failed", "no_api_response", "incomplete", "interrupted"} for s in phases):
             status = "interrupted"
     if not summary and launch and status in {"queued", "running"} and not process_alive(launch.get("pid")):
         status = "interrupted"
-    baseline = state.get("result:baseline", {})
+    baseline = as_dict(state.get("result:baseline"))
+    champion = as_dict(state.get("champion"))
+    model_config = as_dict(config.get("model"))
+    budget_config = as_dict(config.get("budget"))
     metric = scenario.get("metric", "score")
+    events = raw.get("events") or []
     return {"id": run_id or directory.name, "task": scenario.get("task_id", "初始化中"),
         "goal": scenario.get("goal") or scenario.get("task_id", ""), "adapter": scenario.get("adapter"),
         "status": status, "metric": metric, "direction": scenario.get("direction", "max"),
-        "protocol": scenario.get("protocol_id"), "model": config.get("model", {}).get("model_name") or "fake",
-        "mode": state.get("run_mode", "research"), "planned_rounds": config.get("budget", {}).get("max_rounds", 0),
-        "baseline": baseline.get("metrics", {}).get(metric),
-        "champion": state.get("champion", {}).get("metrics", {}).get(metric),
+        "protocol": scenario.get("protocol_id"), "model": model_config.get("model_name") or "fake",
+        "mode": state.get("run_mode", "research"), "planned_rounds": budget_config.get("max_rounds", 0),
+        "baseline": as_dict(baseline.get("metrics")).get(metric),
+        "champion": as_dict(champion.get("metrics")).get(metric),
         "budget": state.get("budget", {}), "summary": summary,
-        "updated_at": raw.get("events", [])[-1]["timestamp"] if raw.get("events") else directory.stat().st_mtime}
+        "updated_at": events[-1].get("timestamp") if events and isinstance(events[-1], dict) else directory.stat().st_mtime}
 
 
 def process_alive(pid):
@@ -149,7 +168,7 @@ def list_runs(root):
             if (path / "state.sqlite").is_file() or (launch_files(path) / "config.requested.yaml").is_file():
                 children.clear()
                 results.append(summarize(path, run_id=path.relative_to(runs_root).as_posix()))
-        except (ValueError, OSError, sqlite3.Error):
+        except (ValueError, KeyError, TypeError, AttributeError, OSError, sqlite3.Error, yaml.YAMLError):
             continue
     return sorted(results, key=lambda item: item["updated_at"], reverse=True)
 
@@ -478,6 +497,8 @@ def make_server(root, port=8517):
                 self.reply({"error": "无法读取这次研究的状态数据库"}, 503)
             except (ValueError, KeyError, OSError) as exc:
                 self.reply({"error": str(exc)}, 400)
+            except Exception as exc:
+                self.reply({"error": str(exc) or "无法处理请求"}, 500)
 
         def do_POST(self):
             try:
