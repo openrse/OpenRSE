@@ -47,7 +47,7 @@ class AnalyzeRepositoryMethod:
                     "decision": "ready", "summary": "Measured source reused; formal training will run independently.",
                     "evidence": files[:1], "blockers": [], "required_plan_changes": [],
                     "method_alignment": services.store.get("method_alignment:" + plan.probe_experiment_id, {}),
-                    "observation_issues": {}}})
+                    "observation_issues": issues}})
         from openrse.runtime.research_context import experiment_context
         purpose = experiment_context(services, ctx, plan.kind, plan.details.execution)
         response = (requested_feasibility(purpose, request.workspace, request.output_dir)
