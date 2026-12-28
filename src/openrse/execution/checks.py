@@ -240,6 +240,23 @@ def _observer_logs(services, request, root):
     return logs
 
 
+def _checker_artifact_view(directory, source, adapter):
+    """Stage only allowlisted receipts/weights for one checker role."""
+    if directory.exists():
+        shutil.rmtree(directory)
+    directory.mkdir(parents=True)
+    files = {}
+    for name, path in evidence_artifact_files(source).items():
+        target = directory / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if path.name == "validation.npz" and hasattr(adapter, "observation_predictions"):
+            adapter.observation_predictions(path, target)
+        else:
+            shutil.copyfile(path, target)
+        files[name] = target
+    return directory, files
+
+
 def _run_check(services, request, directory, script, packet, program):
     try:
         compile(script.read_text(encoding="utf-8"), str(script), "exec")
@@ -336,10 +353,17 @@ def _verify_research(services, request, kind):
         import os
         parent_artifacts = Path(os.path.commonpath([str(p.parent) for p in ctx.champion.artifacts.files.values()]))
     before = {"candidate": source_digest(candidate), "parent": source_digest(parent)}
+    artifact_views = root / "artifact_views"
+    candidate_view, candidate_files = _checker_artifact_view(
+        artifact_views / "candidate", artifacts, services.adapter)
+    parent_view, parent_files = _checker_artifact_view(
+        artifact_views / "parent", parent_artifacts, services.adapter)
     def artifact_hashes():
         return {str(p): file_digest(p) for base in (artifacts, parent_artifacts)
                 if base.is_dir() for p in base.rglob("*") if p.is_file()}
     frozen_artifacts = artifact_hashes()
+    visible_artifacts = {str(path): file_digest(path)
+                         for files in (candidate_files, parent_files) for path in files.values()}
     differences = source_diff(parent, candidate)
     from openrse.runtime.research_context import execution_evidence
     execution = execution_evidence(services, ctx, plan, candidate_artifacts=artifacts,
@@ -395,10 +419,10 @@ def _verify_research(services, request, kind):
                                   "static code facts. Declare deliberate expected failures as negative_control records.",
                   },
                   "candidate_source": str(candidate.resolve()), "parent_source": str(parent.resolve()),
-                  "candidate_artifacts": str(artifacts.resolve()), "parent_artifacts": str(parent_artifacts.resolve()),
-                  "candidate_artifact_files": {name: str(path.resolve()) for name, path in evidence_artifact_files(artifacts).items()},
-                  "parent_artifact_files": {name: str(path.resolve()) for name, path in evidence_artifact_files(parent_artifacts).items()},
-                  "source_sha256": before, "artifact_sha256": frozen_artifacts,
+                  "candidate_artifacts": str(candidate_view.resolve()), "parent_artifacts": str(parent_view.resolve()),
+                  "candidate_artifact_files": {name: str(path.resolve()) for name, path in candidate_files.items()},
+                  "parent_artifact_files": {name: str(path.resolve()) for name, path in parent_files.items()},
+                  "source_sha256": before, "artifact_sha256": visible_artifacts,
                    **execution,
                   "check_helper": str(Path(__file__).with_name("check_runner.py").resolve()),
                   "shared_directory": str((root / "shared").resolve())}
@@ -580,7 +604,7 @@ def _verify_research(services, request, kind):
         receipt = {"name": observation.name, "kind": kind, "criterion": observation.criterion,
                    "passed": passed, "status": unresolved_status or ("passed" if passed else "failed"),
                    "script_sha256": file_digest(script), "source": before,
-                   "inputs_sha256": inputs, "artifact_sha256": frozen_artifacts, "checker_repairs": repair_number,
+                   "inputs_sha256": inputs, "artifact_sha256": visible_artifacts, "checker_repairs": repair_number,
                    "rationale": program.rationale, "records": records,
                    "program_reused_from": saved.get("reused_from"),
                    "evidence_level": "agent_designed_executable_observation",
