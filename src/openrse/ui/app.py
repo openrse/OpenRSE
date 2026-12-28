@@ -576,6 +576,8 @@ def make_server(root, port=8517):
                     self.reply({"message": "已请求停止；当前 API 请求返回后结束，训练进程会取消"})
                 else:
                     self.reply({"error": "未知操作"}, 404)
+            except sqlite3.Error:
+                self.reply({"error": "无法读取这次研究的状态数据库"}, 503)
             except (ValueError, KeyError, OSError, NotImplementedError) as exc:
                 self.reply({"error": str(exc)}, 400)
 
