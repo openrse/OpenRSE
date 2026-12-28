@@ -2,14 +2,13 @@
 
 import numpy as np
 
-from openrse.tasks.autorse.scores import validation_arrays
+from openrse.tasks.autorse.scores import validate_score_values, validation_arrays
 
 
 def score(predictions, truth):
     with validation_arrays(predictions, truth) as (p, t, labels):
         scores, candidates, groups = p["scores"], t["candidates"], t["groups"]
-        if not np.isfinite(scores).all():
-            raise ValueError("Nonfinite predictions")
+        validate_score_values(scores)
         if (
             scores.shape != (len(labels), 100)
             or candidates.shape != scores.shape
