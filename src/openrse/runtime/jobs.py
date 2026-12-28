@@ -169,8 +169,12 @@ class LocalJobRunner:
         cancel_path = getattr(self.ledger, "cancel_path", self.ledger.store.run_dir / "cancel.requested")
         if cancel_path.exists() or (self.ledger.store.run_dir / "cancel.requested").exists():
             raise BudgetExceeded("Run cancellation requested before command start")
-        if self.ledger.max_cost is not None and self.ledger.snapshot()["known_cost"] >= self.ledger.max_cost:
-            raise BudgetExceeded("Run cost budget exhausted before command start")
+        if self.ledger.max_cost is not None:
+            state = self.ledger.snapshot()
+            if state["known_cost"] >= self.ledger.max_cost:
+                raise BudgetExceeded("Run cost budget exhausted before command start")
+            if state["unknown_cost_calls"]:
+                raise BudgetExceeded("Run cost budget cannot be enforced before command start: provider pricing is unknown")
         remaining = self.ledger.remaining_seconds()
         if remaining <= 0:
             raise BudgetExceeded("Run wall-time budget exhausted before command start")

@@ -189,6 +189,8 @@ class BudgetLedger:
             raise BudgetExceeded("Model call budget exhausted", scope="task_calls")
         if self.max_cost is not None and state["known_cost"] >= self.max_cost:
             raise BudgetExceeded("Known model cost reached the run budget", scope="known_cost")
+        if self.max_cost is not None and state["unknown_cost_calls"]:
+            raise BudgetExceeded("Provider pricing is unknown; the run cost budget cannot be enforced", scope="unknown_cost")
         if round_id is not None and self.max_calls_per_round is not None:
             used = self._state(f"budget_round:{self.phase}:{round_id}")["calls"]
             if used >= self.max_calls_per_round:
