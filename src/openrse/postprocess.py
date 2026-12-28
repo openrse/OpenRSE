@@ -353,13 +353,47 @@ def postprocess(config, directory, *, registry=None):
             r for r in results
             if r["status"] == "completed" and r.get("experiment") in failed_experiments
         ]
+        rounds_complete = all(
+            store.get(f"round:{i:03d}:complete") for i in range(1, config.budget.max_rounds + 1)
+        )
+        current = store.snapshot()["state"]
+        recovered_analysis = any(
+            r["status"] == "completed"
+            and (current.get("result:" + r["experiment"]) or {}).get("analysis_status") != "complete"
+            for r in results
+        )
+        unresolved_partial = any(
+            value.get("analysis_status") == "failed"
+            and not current.get("postprocess:" + value["experiment_id"])
+            for key, value in current.items() if key.startswith("result:")
+        )
+        if config.scenario.source_mode == "source":
+            unresolved_partial = unresolved_partial or not previous.get("all_candidates_evaluated", False)
+            unresolved_partial = unresolved_partial or any(
+                value.get("disposition") == "measured" and value.get("analysis_status") != "complete"
+                and not current.get("postprocess:" + value["experiment_id"])
+                for key, value in current.items()
+                if key.startswith("result:") and value.get("kind") == "formal"
+                and value["experiment_id"] == current.get(
+                    f"round:{value['round_id']}:active_plan", f"exp-{value['round_id']}"
+                )
+            )
         if (
-            previous.get("stop_reason") == "evolution_failed"
-            and store.get("status") == "partial"
+            store.get("status") == "partial"
             and (
-                (any(r["status"] == "completed" for r in results)
-                 and any(not store.get(f"round:{i:03d}:complete") for i in range(1, config.budget.max_rounds + 1)))
-                or bool(recovered_failed)
+                (
+                    previous.get("stop_reason") == "evolution_failed"
+                    and (
+                        (any(r["status"] == "completed" for r in results) and not rounds_complete)
+                        or bool(recovered_failed)
+                    )
+                )
+                or (
+                    previous.get("stop_reason") == "max_rounds"
+                    and rounds_complete
+                    and recovered_analysis
+                    and not unresolved_partial
+                )
             )
         ):
             archived = (
