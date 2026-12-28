@@ -7,19 +7,20 @@
 <p align="center">
   <a href="#quickstart">Quickstart</a> ·
   <a href="#workbench">Web UI</a> ·
-  <a href="#six-tasks">Tasks &amp; results</a> ·
   <a href="#framework">Framework</a> ·
+  <a href="#change-a-method">Swap a method</a> ·
+  <a href="#six-tasks">Tasks &amp; results</a> ·
   <a href="#paper-examples">Paper examples</a> ·
   <a href="#repository-map">Repository map</a>
 </p>
 
-![OpenRSE proposes an experiment, implements and evaluates it, then uses the evidence to guide the next round.](assets/readme/overview.png)
+Give OpenRSE a recommendation task, a baseline and a metric. An **RSE-Agent** proposes a change, edits the recommender, runs the experiment and uses the evidence to plan its next round.
 
-OpenRSE lets you study how an LLM agent improves a recommender. The agent proposes changes, edits source code, runs experiments and uses the results to guide its next decision.
+![OpenRSE turns a recommendation task into a research plan, an evaluated code change and experience for the next round.](assets/readme/overview.png)
 
-**13 steps · 28 built-in research methods · 6 [AutoRSE](https://github.com/Ray-Tiann/AutoRSE) tasks · 8 [paper examples](#paper-examples)**
+**13 steps · 28 built-in research methods · 6 [AutoRSE](https://github.com/Ray-Tiann/AutoRSE) tasks · 8 [paper adaptations](#paper-examples)**
 
-For example, [replace a model's judgment with short training trials](#change-a-method) to select a proposal. Keep the starting recommender and scoring protocol fixed, then compare the code, metrics and cost of each run.
+[Six benchmarks](#public-validation-results) compare one research strategy across recommenders. [Eight adaptations](#paper-examples) compare different strategies on HSTU, each reusing 7–11 of the 13 steps.
 
 ## Quickstart
 
@@ -110,17 +111,75 @@ Open [127.0.0.1:8517](http://127.0.0.1:8517) on the same machine. The prebuilt w
 2. **Trace a result.** Click a point on the validation curve to open that round. Select a step to inspect its output, input, events and files. **Show probes** reveals short trials when available. Only the baseline and formal trials count toward the best score.
 3. **Compare runs.** Select **Compare** and choose two runs. The workbench overlays their curves only when the evaluation protocol, metric and optimization direction match.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/workbench-en-dark.png">
-  <img src="assets/readme/workbench-en-light.png" alt="IntSR round 2. All 13 steps completed. Macro NDCG@10 rose from 0.038878 through 0.040694 to 0.042876.">
-</picture>
+[![The workbench showing the IntSR run list, all 13 steps, the validation curve and the result inspector.](assets/readme/workbench.png)](assets/readme/workbench.png)
 
-The pipeline and curve above use a recorded IntSR run. Macro NDCG@10 improved from **0.038878** to **0.042876**. Step 10 still marked the proposed explanation **inconclusive**.
+This screenshot shows a separate IntSR run. Open Step 10 to see the score change and the evidence for the hypothesis side by side.
+
+[View setup, check scripts and run comparison](assets/readme/workbench-tour.png) · [Light preview](assets/readme/workbench-en-light.png) · [Dark preview](assets/readme/workbench-en-dark.png)
+
+## Framework
+
+Each step has a typed input and output. A research method decides what to try. A [task adapter](src/openrse/tasks/base.py) defines the editable files, training commands, validation split and scoring protocol.
+
+![Thirteen steps from scope resolution through capability updates, grouped into Proposal, Execution and Self-Evolution.](assets/readme/workflow.png)
+
+| Phase | Steps | Methods | Decisions and outputs |
+| --- | --- | ---: | --- |
+| [Proposal](src/openrse/proposal/methods/) | 01–05 | 13 | Set constraints, gather evidence, generate and select a hypothesis, then specify the edit, budget and checks. |
+| [Execution](src/openrse/execution/methods/) | 06–10 | 6 | Inspect the repository, implement and test the change, run the task and interpret scores alongside check results. |
+| [Self-Evolution](src/openrse/evolution/methods/) | 11–13 | 9 | Select outcome and process evidence, distill lessons and update the agent's research state. |
+
+The six templates cover **28 distinct research methods**, excluding shared executors, aliases and TIGER's task-specific `decoding_plan`. Run `openrse run --plan` to see which method each task uses at each step.
+
+### What survives a round?
+
+![The green path retains a validated recommender. The dashed path carries experience, guidelines and search state into the next proposal.](assets/readme/evolution.png)
+
+- **Recommender.** The [default search policy](src/openrse/orchestrator.py) replaces the current best version only when a valid formal result beats it by more than the task margin. Short trials cannot promote a model.
+- **Agent.** Step 13 can retain experience, update selection statistics, record rules or fit a proposal scorer. A rejected candidate can still change the next proposal.
+
+**HSTU case study.** Round 1 logged an AMP scheduler-order warning. In Round 2 the agent retrieved that warning, fixed the scheduler order and adjusted early-stopping patience for the run’s largest gain. When Round 4 regressed, the previous best model stayed in place.
+
+[Trace six rounds on HSTU and TIGER](assets/readme/case-studies.jpg)
+
+### Change a method
+
+`methods` chooses the strategy. `harnesses` routes supported methods to a structured model call (`direct_llm`) or a bounded coding agent (`mini_swe`). Programmatic methods run in Python. Steps **02, 10, 11, 12 and 13** accept lists of compatible methods, which share the same input and merge their outputs in order.
+
+At Step 04 on HSTU, `model_estimate` asks the model to rank ideas. `probe_screening` runs short trials and passes the winning code to formal training. Match the proposal count, formal training budget and scoring protocol when comparing selectors.
 
 <details>
-<summary>Full screenshots from the previous UI</summary>
+<summary><strong>Prepare and preview both HSTU selectors</strong></summary>
 
-[Run overview and step inspector](assets/readme/workbench.png) · [Experiment setup, generated checks and comparison](assets/readme/workbench-tour.png)
+Copy [hstu_beauty.yaml](configs/tasks/hstu_beauty.yaml) to `configs/tasks/hstu_estimate.local.yaml`. Set `proposal_count: 2` and add `execution: {max_epochs: 50}` inside `scenario`. Copy that file to `configs/tasks/hstu_probe.local.yaml` and apply the changes below to the probe copy only.
+
+```diff
+ scenario:
+   execution: {max_epochs: 50}
++  probe_execution: {max_epochs: 12}
+@@
+ methods:
+   retrieve_knowledge: [task_diagnostics, historical_experience]
+   generate_proposals: evidence_reasoning
++  select_proposal: probe_screening
+   build_plan: model_plan
+@@
+ harnesses:
+   retrieve_knowledge.task_diagnostics: mini_swe
+   generate_proposals.evidence_reasoning: direct_llm
+-  select_proposal.model_estimate: direct_llm
+   build_plan.model_plan: direct_llm
+```
+
+The probe selector ranks measured scores in Python, so remove the unused LLM override. With neither an epoch nor a step cap, [the default HSTU probe limit](src/openrse/tasks/autorse/execution.py) is 20 optimizer steps.
+
+```sh
+openrse methods --config configs/tasks/hstu_beauty.yaml
+openrse run --config configs/tasks/hstu_estimate.local.yaml --plan
+openrse run --config configs/tasks/hstu_probe.local.yaml --plan
+```
+
+Remove `--plan` from either run command to start that experiment. Each run generates its own proposals.
 
 </details>
 
@@ -139,91 +198,65 @@ Run `openrse run <task>` from the checkout. Select a task name below to open its
 
 ### Public validation results
 
-In the technical report's six-task study, **each task produced a candidate above its own baseline**. Each row shows the baseline and two formal rounds. Bold marks the retained candidate. The gain uses unrounded scores.
+The technical report uses one 13-step configuration and `deepseek-v4.1-flash-1017` across six tasks, with three runs per task and six research rounds after each baseline. **Mean best validation scores improved on all six tasks.** Each column averages the best score retained through that round in each run. The last two columns report the round-six mean ± standard deviation and the absolute gain over baseline.
 
-| Task | Metric | Baseline | Round 1 | Round 2 | Best gain |
-| --- | --- | ---: | ---: | ---: | ---: |
-| TIGER | NDCG@10 | 0.017183 | **0.019286** | 0.017935 | +0.002103 |
-| HSTU | NDCG@10 | 0.065510 | **0.065875** | 0.063410 | +0.000366 |
-| IntSR | Macro NDCG@10 | 0.038878 | 0.040694 | **0.042876** | +0.003998 |
-| WuKong | AUC | 0.961729 | **0.961987** | 0.961979 | +0.000257 |
-| RankMixer | AUC | 0.748957 | 0.754015 | **0.759817** | +0.010859 |
-| OneTrans | Click AUC | 0.537011 | **0.586252** | 0.469821 | +0.049241 |
+| Task | Metric ↑ | Baseline | Best by R2 | Best by R4 | Best by R6 | Gain |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| TIGER | NDCG@10 | 0.0145 | 0.0178 | 0.0185 | **0.0185** ± 0.0015 | +0.0040 |
+| HSTU | NDCG@10 | 0.0666 | 0.0679 | 0.0684 | **0.0689** ± 0.0019 | +0.0023 |
+| IntSR | Macro NDCG@10 | 0.0388 | 0.0416 | 0.0479 | **0.0528** ± 0.0054 | +0.0140 |
+| WuKong | AUC | 0.9624 | 0.9634 | 0.9638 | **0.9638** ± 0.0003 | +0.0014 |
+| RankMixer | AUC | 0.7468 | 0.7496 | 0.7519 | **0.7595** ± 0.0041 | +0.0127 |
+| OneTrans | AUC | 0.5455 | 0.5903 | 0.6188 | **0.6279** ± 0.0429 | +0.0824 |
 
-These are offline **public validation** scores, separate from AutoRSE's hidden-test leaderboard. IntSR averages search and recommendation NDCG@10 equally. OneTrans uses the first 204,800 validation records. This December 2026 study used `deepseek-v4.1-flash` and one frozen source snapshot (`626df1c29aa1`, SHA-256 prefix). Reruns can differ.
+> **Comparing with the paper** · The commands above load task-specific two-round examples. The study generates two proposals per round, uses model-based selection and retrains TIGER for two epochs with beam size 30. The TIGER example uses a fixed checkpoint. Changing `max_rounds` alone will not reproduce the study. Scores use public validation data, including the first 204,800 validation records for OneTrans. AutoRSE uses a separate hidden test set for its leaderboard.
 
 <details>
-<summary><strong>What did the six runs cost, and what did they verify?</strong></summary>
+<summary><strong>Where do time and tokens go?</strong></summary>
 
-The study recorded **1,290 API attempts**, **49.37M tokens** and **527 minutes** summed across the six runs. Repository analysis, implementation and training with their checks accounted for 92.1% of tokens.
+Steps 06–08 cover repository analysis, editing and verification. They account for **85.0% of tokens** and **64.7% of framework time** outside GPU training. Of the eight adaptations below, only RecRSI replaces a step in this group.
 
-![Study profile showing wall time, context growth and the steps customized by the eight paper examples.](assets/readme/profile.png)
+![Framework time, model calls and tokens by step.](assets/readme/step-budget.png)
 
-All 28 built-in research methods have execution records across the six tasks. The formal intent and mechanism checks recorded 13 passes, one failure and four checker errors. Coverage establishes which methods ran. It does not isolate the effect of each method.
+The left panel tracks per-call context growth across 457 coding trajectories. The right compares token share with how often each step was customized.
+
+![Coding context growth and step customization frequency.](assets/readme/profile.png)
 
 </details>
 
-## Framework
-
-![The 13 steps in Proposal, Execution and Self-Evolution, with shared runtime services and optional short trials.](assets/readme/workflow.png)
-
-| Phase | Steps | Built-ins | What the phase hands off |
-| --- | --- | ---: | --- |
-| [Proposal](src/openrse/proposal/methods/) | 01–05 | 13 | A plan with a hypothesis, edit targets, budget and checks |
-| [Execution](src/openrse/execution/methods/) | 06–10 | 6 | Candidate code, validation metrics, check outcomes and analysis |
-| [Self-Evolution](src/openrse/evolution/methods/) | 11–13 | 9 | Experience and strategy updates for subsequent rounds |
-
-**Two things can change across rounds.** The default search policy keeps the best qualifying recommender. Separately, the agent can update memory, selection statistics, research rules or a proposal scorer. A losing candidate can still inform the next proposal.
-
-![The recommender and the agent's research strategy evolve separately under the same scoring protocol.](assets/readme/evolution.png)
-
-### Change a method
-
-`methods` selects what each step does. `harnesses` selects how supported methods run, using structured model calls (`direct_llm`) or a bounded coding loop (`mini_swe`). Programmatic steps execute Python directly. Steps 02, 10, 11, 12 and 13 can combine multiple methods on the same input.
-
-To screen two HSTU proposals with short trials, copy [hstu_beauty.yaml](configs/tasks/hstu_beauty.yaml) to `configs/tasks/hstu_probe.yaml`. Apply this diff to the copy, keeping the other entries intact.
-
-```diff
-@@ -2,3 +2,3 @@
- prepare_root: ../..
--proposal_count: 1
-+proposal_count: 2
- run_root: ../../runs
-@@ -18,2 +18,3 @@
-   generate_proposals: evidence_reasoning
-+  select_proposal: probe_screening
-   build_plan: model_plan
-@@ -25,3 +26,2 @@
-   generate_proposals.evidence_reasoning: direct_llm
--  select_proposal.model_estimate: direct_llm
-   build_plan.model_plan: direct_llm
-```
-
-Remove the old `model_estimate` backend because the new selector ranks measured scores in Python. Each HSTU probe defaults to at most [20 optimizer steps](src/openrse/tasks/autorse/execution.py). Only formal evaluation can promote a candidate. Preview the new configuration before spending compute.
-
-```sh
-openrse methods --config configs/tasks/hstu_beauty.yaml
-openrse run --config configs/tasks/hstu_probe.yaml --plan
-```
-
-Remove `--plan` to launch. To compare selectors at equal candidate counts, also set `proposal_count: 2` in a separate copy of the original template.
-
 ## Paper examples
 
-Eight standalone scripts adapt research strategies to HSTU on Amazon Beauty. Each registers its own extensions and reuses the remaining built-in steps. These methods are local to the script's registry. The six-task results above use the built-in workflows.
+The [eight scripts](examples/) adapt research strategies to HSTU on Amazon Beauty. Each has its own method registry and reuses **7–11 of the 13 steps** without changes to the core package.
 
-| Example | What to look for | Example | What to look for |
-| --- | --- | --- | --- |
-| [TBye](examples/run_tbye.py) | Equal-budget short trials | [RecHarness](examples/run_recharness.py) | Group trials and feedback routing |
-| [RecRSI](examples/run_recrsi.py) | Source-grounded hypotheses | [DualEvolve](examples/run_dualevolve.py) | Lineages and rule updates |
-| [EvoRec](examples/run_evorec.py) | Reusable research skills | [VirtualMLE](examples/run_virtualmle.py) | Trial and session memory |
-| [SERS](examples/run_sers.py) | Specialist proposals and ranking | [Self-EvolveRec](examples/run_self_evolverec.py) | Model and diagnostic pairs |
+| Adaptation | Main change | Custom steps | Reused | NDCG@10 |
+| --- | --- | --- | ---: | ---: |
+| [TBye](examples/run_tbye.py) | Equal-budget screening and promotion | 03, 04 | 11/13 | 0.0680 |
+| [VirtualMLE](examples/run_virtualmle.py) | Trial and session memory | 02, 12, 13 | 10/13 | 0.0693 |
+| [RecHarness](examples/run_recharness.py) | Route proposals and evaluate groups | 03, 04, 11 | 10/13 | 0.0697 |
+| [DualEvolve](examples/run_dualevolve.py) | Track research branches and update routing | 02, 05, 13 | 10/13 | 0.0670 |
+| [EvoRec](examples/run_evorec.py) | Retrieve and refine reusable skills | 02, 03, 12, 13 | 9/13 | 0.0690 |
+| [Self-EvolveRec](examples/run_self_evolverec.py) | Pair a model with its diagnostics | 02, 03, 09, 10, 13 | 8/13 | 0.0668 |
+| [RecRSI](examples/run_recrsi.py) | Ground hypotheses in code and check the edit | 02–05, 07, 12 | 7/13 | 0.0697 |
+| [E2E-SER (SERS)](examples/run_sers.py) | Rank specialist proposals using prior trials | 03–05, 09, 10, 13 | 7/13 | 0.0650 |
 
-Start with [Try Before You Evolve](examples/run_tbye.py). It extends proposal generation and selection, adds a promotion policy and reuses the other 11 steps. `--check` validates the configuration offline. Omit it for a live run. Edit `TASK` in the script or pass `--model` to override its model.
+These adaptations were evaluated in a separate six-round HSTU study with a **0.0646** baseline. Scores describe the OpenRSE implementations. Check each script’s `TASK` before running it, as default round limits vary.
+
+<details>
+<summary><strong>Which research decisions do these strategies address?</strong></summary>
+
+RecHarness chooses where to explore before generating proposals. TBye chooses which proposal to train after generation. The map groups strategies by decision and includes work beyond the eight runnable examples.
+
+[![Research strategies from the literature grouped by the decisions they address across three phases.](assets/readme/strategies.png)](assets/readme/strategies.png)
+
+</details>
+
+**Start with [Try Before You Evolve](examples/run_tbye.py).** Follow `TbyeBatchGenerator` → `TbyeProbeSelector` → `TbyePromotionPolicy`. The selector carries the winning code and training parameters into a fresh training run. Only the formal score can promote the candidate.
 
 ```sh
 python examples/run_tbye.py --check
 ```
+
+`--check` validates the configuration offline. After configuring the API and training environment, omit it to launch. Edit `TASK` or pass `--model` to override the model ID.
 
 ## Repository map
 
@@ -245,7 +278,10 @@ src/openrse/
 docker/research/           Optional GPU image
 ```
 
-Each phase has `flow.py` for ordering, `steps.py` for dispatch and validation, `interfaces.py` for typed inputs and outputs, and `methods/` for implementations. Use [MethodRegistry](src/openrse/methods.py) for a new step method or search policy. A [task adapter](src/openrse/tasks/base.py) supplies data, execution and scoring for a new benchmark.
+Each phase has `flow.py` for ordering, `steps.py` for dispatch and validation, `interfaces.py` for typed inputs and outputs, and `methods/` for implementations.
+
+- **New strategy** — Implement the [step interface](src/openrse/proposal/interfaces.py) and register it with [MethodRegistry](src/openrse/methods.py). Use `register_policy` for a new search policy.
+- **New benchmark** — Implement [TaskAdapter](src/openrse/tasks/base.py) and expose its factory in the [`openrse.task_adapters` entry-point group](src/openrse/tasks/__init__.py).
 
 ### Inspect or resume
 

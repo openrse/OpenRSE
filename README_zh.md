@@ -1,5 +1,5 @@
 <h1 align="center">OpenRSE</h1>
-<p align="center"><strong>构建与比较推荐算法工程师智能体的开源框架</strong></p>
+<p align="center"><strong>用于构建与比较推荐算法工程师智能体的开源框架</strong></p>
 
 <p align="center">
   <a href="README.md">English</a> · <strong>简体中文</strong>
@@ -7,19 +7,20 @@
 <p align="center">
   <a href="#快速开始">快速开始</a> ·
   <a href="#工作台">工作台</a> ·
-  <a href="#六项任务">任务与结果</a> ·
   <a href="#框架设计">框架设计</a> ·
+  <a href="#替换一个方法">替换方法</a> ·
+  <a href="#六项任务">任务与结果</a> ·
   <a href="#论文示例">论文示例</a> ·
   <a href="#代码目录">代码目录</a>
 </p>
 
-![OpenRSE 从推荐任务出发，提出实验计划，修改代码并评测，再用结果指导下一轮研究。](assets/readme/overview.png)
+给定推荐任务、基线模型和评测指标，**推荐算法工程师智能体（RSE-Agent）** 会提出改进假设、修改推荐代码、执行实验，再依据结果规划下一轮研究。
 
-用 OpenRSE 可以研究大模型智能体如何改进推荐系统。智能体像推荐算法工程师一样提出假设、修改源码、执行实验，再依据结果决定下一轮研究方向。
+![OpenRSE 从推荐任务出发，生成实验计划、实现并评测代码，再将经验用于下一轮研究。](assets/readme/overview.png)
 
-**13 个步骤 · 28 个内置研究方法 · 6 项 [AutoRSE](https://github.com/Ray-Tiann/AutoRSE) 任务 · 8 个[论文示例](#论文示例)**
+**13 个步骤 · 28 个内置研究方法 · 6 项 [AutoRSE](https://github.com/Ray-Tiann/AutoRSE) 任务 · 8 个[论文方法适配示例](#论文示例)**
 
-例如，可以[将模型预估换成短训筛选](#替换一个方法)，保持初始推荐模型和评分协议不变，比较两种方案带来的代码改动、指标和计算开销。
+[六项任务的验证结果](#公开验证集结果)展示同一套研究方法在不同推荐模型上的表现。[八个论文示例](#论文示例)展示如何固定任务、替换研究方法，每个示例复用 13 步中的 7–11 步。
 
 ## 快速开始
 
@@ -110,17 +111,75 @@ openrse ui --port 8517
 2. **追溯结果**。点击验证曲线上的数据点切换轮次，选中流程中的步骤，查看输出、输入、事件与产物。有短训记录时，点击 **显示短训** 即可查看。最佳分数只统计基线与正式实验。
 3. **对比实验**。点击 **比较研究**，选择两次运行。评测协议、指标和优化方向一致时，工作台会叠加显示两条曲线。
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/workbench-zh-dark.png">
-  <img src="assets/readme/workbench-zh-light.png" alt="IntSR 第 2 轮的 13 个步骤全部完成。Macro NDCG@10 从 0.038878 经 0.040694 升至 0.042876。">
-</picture>
+[![工作台中的 IntSR 实验列表、13 步流程、验证曲线和结果详情。](assets/readme/workbench.png)](assets/readme/workbench.png)
 
-上图用已归档的 IntSR 运行记录展示工作台的流程图和指标轨迹。Macro NDCG@10 从 **0.038878** 升至 **0.042876**，第 10 步对研究假设的判断仍为 **证据不足**。
+图中为一次独立的 IntSR 运行。分数提升与假设验证分开记录，点击第 10 步可查看证据。
+
+[查看实验配置、检查脚本和双实验对比](assets/readme/workbench-tour.png) · [浅色中文预览](assets/readme/workbench-zh-light.png) · [深色中文预览](assets/readme/workbench-zh-dark.png)
+
+## 框架设计
+
+每一步都有固定的输入输出接口。研究方法决定如何改进推荐系统，[任务适配器](src/openrse/tasks/base.py)负责声明可编辑文件、训练命令、验证集和评分协议。
+
+![从确定研究范围到更新智能体能力，13 个步骤依次组成提议、执行、自进化三个阶段。](assets/readme/workflow.png)
+
+| 阶段 | 步骤 | 方法数 | 主要决策与产出 |
+| --- | --- | ---: | --- |
+| [提议](src/openrse/proposal/methods/) | 01–05 | 13 | 确定约束，收集证据，生成并筛选假设，明确改动、预算和检查条件。 |
+| [执行](src/openrse/execution/methods/) | 06–10 | 6 | 定位源码，实现并检查改动，执行实验，结合评分与检查结果判断假设。 |
+| [自进化](src/openrse/evolution/methods/) | 11–13 | 9 | 从结果和执行过程选取证据，提炼经验，更新智能体的研究状态。 |
+
+六份模板合计覆盖 **28 个不同的研究方法**，不含共享执行器、别名和 TIGER 专用的 `decoding_plan`。运行 `openrse run --plan` 可查看每个任务在各步骤选用的方法。
+
+### 一轮结束后，什么会留到下一轮？
+
+![绿色实线表示保留通过正式评测的最优推荐模型，虚线表示经验、规则和策略状态进入下一轮提议。](assets/readme/evolution.png)
+
+- **推荐模型**。[默认搜索策略](src/openrse/orchestrator.py)要求候选通过正式评测，且相对当前最优版本的提升超过任务阈值，才会替换它。短训分数只用于筛选。
+- **智能体**。第 13 步可保存经验、更新选择统计、记录研究规则或训练提案评分器。候选落选后，相关经验仍可指导下一轮提议。
+
+**HSTU 案例**　第一轮训练日志出现 AMP 调度顺序警告。第二轮，智能体读回这条经验，优先修复调度顺序并调整早停耐心值，取得该次运行最大的单轮提升。第四轮改动使分数下降，系统保留了此前的最佳模型。
+
+[查看 HSTU 与 TIGER 的六轮演进图](assets/readme/case-studies.jpg)
+
+### 替换一个方法
+
+`methods` 选择研究方法，`harnesses` 为支持的实例指定结构化模型调用（`direct_llm`）或有预算限制的代码智能体（`mini_swe`）。程序型方法直接执行 Python。第 **02、10、11、12、13** 步支持配置多个兼容方法，共用同一份输入，按顺序合并输出。
+
+以 HSTU 第 04 步为例。`model_estimate` 让模型预估候选效果，`probe_screening` 先短训各候选，再将胜出的代码交给正式训练。比较时保持候选数、正式训练预算和评分协议一致。
 
 <details>
-<summary>查看上一版工作台的完整截图</summary>
+<summary><strong>配置并预览两种 HSTU 筛选方法</strong></summary>
 
-[运行概览与步骤详情](assets/readme/workbench.png) · [实验配置、自动生成的检查脚本与双实验对比](assets/readme/workbench-tour.png)
+将 [hstu_beauty.yaml](configs/tasks/hstu_beauty.yaml) 复制为 `configs/tasks/hstu_estimate.local.yaml`。设置 `proposal_count: 2`，并在 `scenario` 下加入 `execution: {max_epochs: 50}`。再将这份文件复制为 `configs/tasks/hstu_probe.local.yaml`，仅对短训副本做以下修改。
+
+```diff
+ scenario:
+   execution: {max_epochs: 50}
++  probe_execution: {max_epochs: 12}
+@@
+ methods:
+   retrieve_knowledge: [task_diagnostics, historical_experience]
+   generate_proposals: evidence_reasoning
++  select_proposal: probe_screening
+   build_plan: model_plan
+@@
+ harnesses:
+   retrieve_knowledge.task_diagnostics: mini_swe
+   generate_proposals.evidence_reasoning: direct_llm
+-  select_proposal.model_estimate: direct_llm
+   build_plan.model_plan: direct_llm
+```
+
+短训筛选器用 Python 对实测分数排序，因此要删除原筛选器的模型调用配置。若未指定短训轮数或步数，HSTU [默认最多执行 20 次优化器更新](src/openrse/tasks/autorse/execution.py)。
+
+```sh
+openrse methods --config configs/tasks/hstu_beauty.yaml
+openrse run --config configs/tasks/hstu_estimate.local.yaml --plan
+openrse run --config configs/tasks/hstu_probe.local.yaml --plan
+```
+
+去掉任一运行命令的 `--plan` 即可启动对应实验。每次运行会独立生成候选。
 
 </details>
 
@@ -139,91 +198,65 @@ openrse ui --port 8517
 
 ### 公开验证集结果
 
-技术报告记录的 2026 年 12 月这批实验中，**六项任务均有候选超过各自基线**。每项任务运行一次基线和两轮正式实验。粗体标出最终保留的候选，提升值按未舍入的原始分数计算。
+技术报告使用统一的 13 步配置和 `deepseek-v4.1-flash-1017`，每项任务运行三次，每次在基线后研究六轮。**六项任务的平均最佳验证分数均超过基线**。每列先取单次运行截至该轮的最佳分数，再对三次运行取均值。第六轮同时列出标准差和相对基线的绝对增量。
 
-| 任务 | 指标 | 基线 | 第一轮 | 第二轮 | 最佳提升 |
-| --- | --- | ---: | ---: | ---: | ---: |
-| TIGER | NDCG@10 | 0.017183 | **0.019286** | 0.017935 | +0.002103 |
-| HSTU | NDCG@10 | 0.065510 | **0.065875** | 0.063410 | +0.000366 |
-| IntSR | Macro NDCG@10 | 0.038878 | 0.040694 | **0.042876** | +0.003998 |
-| WuKong | AUC | 0.961729 | **0.961987** | 0.961979 | +0.000257 |
-| RankMixer | AUC | 0.748957 | 0.754015 | **0.759817** | +0.010859 |
-| OneTrans | Click AUC | 0.537011 | **0.586252** | 0.469821 | +0.049241 |
+| 任务 | 指标 ↑ | 基线 | 截至第 2 轮 | 截至第 4 轮 | 截至第 6 轮 | 增量 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| TIGER | NDCG@10 | 0.0145 | 0.0178 | 0.0185 | **0.0185** ± 0.0015 | +0.0040 |
+| HSTU | NDCG@10 | 0.0666 | 0.0679 | 0.0684 | **0.0689** ± 0.0019 | +0.0023 |
+| IntSR | Macro NDCG@10 | 0.0388 | 0.0416 | 0.0479 | **0.0528** ± 0.0054 | +0.0140 |
+| WuKong | AUC | 0.9624 | 0.9634 | 0.9638 | **0.9638** ± 0.0003 | +0.0014 |
+| RankMixer | AUC | 0.7468 | 0.7496 | 0.7519 | **0.7595** ± 0.0041 | +0.0127 |
+| OneTrans | AUC | 0.5455 | 0.5903 | 0.6188 | **0.6279** ± 0.0429 | +0.0824 |
 
-表中为离线**公开验证集**成绩，与 AutoRSE 隐藏测试榜单分开统计。IntSR 对搜索和推荐的 NDCG@10 取等权平均。OneTrans 使用验证集前 204,800 条记录。六项实验使用同一份冻结源码（SHA-256 前缀 `626df1c29aa1`）和 `deepseek-v4.1-flash`，重跑结果可能不同。
+> **如何对照论文**　上方命令使用各任务的两轮示例配置。论文每轮生成两个候选，由模型预估筛选，TIGER 重新训练 2 个 epoch（beam 为 30），而示例使用固定权重解码。仅调整 `max_rounds` 无法复现论文设置。所有分数来自公开验证集，AutoRSE 排行榜另用隐藏测试集。OneTrans 取验证集前 204,800 条记录。
 
 <details>
-<summary><strong>这批实验花了多少资源？验证了什么？</strong></summary>
+<summary><strong>时间和 Token 花在哪里？</strong></summary>
 
-六项任务合计发起 **1,290 次 API 请求**，消耗 **4,937 万个 Token**，累计耗时 **527 分钟**。第 06–08 步的仓库分析、代码实现、训练及相应检查占 Token 总量的 92.1%。
+第 06–08 步涵盖仓库分析、代码修改和验证，占 **85.0% 的 Token** 和 **64.7% 的框架耗时**（扣除 GPU 训练）。八个论文示例中，只有 RecRSI 替换了其中一步。
 
-![实验耗时分布、多轮上下文增长，以及八个论文示例选择扩展的步骤。](assets/readme/profile.png)
+![各步骤的框架耗时、模型调用和 Token 占比。](assets/readme/step-budget.png)
 
-六项任务合计留下了 28 个内置研究方法的执行记录。正式实验的意图与机制检查共 13 项通过、1 项未通过、4 项检查程序报错。覆盖记录可以确认方法执行过，单项方法的收益仍需对照实验判断。
+下图左侧统计 457 条编码轨迹中单次调用的上下文增长，右侧对比各步骤的 Token 占比与方法替换次数。
+
+![编码上下文增长与方法替换频次。](assets/readme/profile.png)
 
 </details>
 
-## 框架设计
-
-![提议、执行和自进化三阶段的 13 个步骤，以及共享运行服务与可选的短训筛选。](assets/readme/workflow.png)
-
-| 阶段 | 步骤 | 内置方法数 | 交付内容 |
-| --- | --- | ---: | --- |
-| [提议](src/openrse/proposal/methods/) | 01–05 | 13 | 包含假设、修改目标、预算与检查条件的实验计划 |
-| [执行](src/openrse/execution/methods/) | 06–10 | 6 | 候选代码、验证指标、检查结果与分析 |
-| [自进化](src/openrse/evolution/methods/) | 11–13 | 9 | 下一轮可复用的经验与策略更新 |
-
-**跨轮更新分为两层。** 推荐系统层由默认搜索策略保留符合条件的最优方案。研究方法层可以更新记忆、选择统计、研究规则或提案评分模型。即使某个候选落选，它的实验结果也能指导下一轮提议。
-
-![推荐系统与研究方法分别更新，各轮候选均遵循同一评测协议。](assets/readme/evolution.png)
-
-### 替换一个方法
-
-`methods` 决定每个步骤使用的研究方法。`harnesses` 为支持的实例选择结构化模型调用（`direct_llm`）或有预算限制的代码探索循环（`mini_swe`）。程序型步骤直接执行 Python。第 02、10、11、12、13 步可以让多个方法处理相同的输入，再合并各自产出。
-
-以 HSTU 为例，将 [hstu_beauty.yaml](configs/tasks/hstu_beauty.yaml) 复制为 `configs/tasks/hstu_probe.yaml`。按下面的差异修改副本，让两个候选先进行短训。其他配置保持不变。
-
-```diff
-@@ -2,3 +2,3 @@
- prepare_root: ../..
--proposal_count: 1
-+proposal_count: 2
- run_root: ../../runs
-@@ -18,2 +18,3 @@
-   generate_proposals: evidence_reasoning
-+  select_proposal: probe_screening
-   build_plan: model_plan
-@@ -25,3 +26,2 @@
-   generate_proposals.evidence_reasoning: direct_llm
--  select_proposal.model_estimate: direct_llm
-   build_plan.model_plan: direct_llm
-```
-
-新筛选器用 Python 排序实测分数，因此需要删除原来的 `model_estimate` 执行配置。HSTU 每个候选的短训默认上限为 [20 次优化器更新](src/openrse/tasks/autorse/execution.py)。只有正式评测成绩参与最优方案的更新。先检查新配置。
-
-```sh
-openrse methods --config configs/tasks/hstu_beauty.yaml
-openrse run --config configs/tasks/hstu_probe.yaml --plan
-```
-
-去掉 `--plan` 就会运行实验。若要公平比较两种筛选方法，请再复制一份原模板作为对照，也将 `proposal_count` 设为 `2`。
-
 ## 论文示例
 
-八个独立脚本将不同论文的研究策略适配到 HSTU / Amazon Beauty。每个脚本在自己的注册表中加入扩展，其余步骤复用内置实现。上面的六任务成绩来自内置流程。
+[八个独立脚本](examples/)将论文中的研究策略适配到 Amazon Beauty 上的 HSTU。每个脚本使用独立的注册表，按需扩展方法和搜索策略，直接复用 13 步中的 **7–11 步**，无需修改框架核心代码。
 
-| 示例 | 重点机制 | 示例 | 重点机制 |
-| --- | --- | --- | --- |
-| [TBye](examples/run_tbye.py) | 等预算短训筛选 | [RecHarness](examples/run_recharness.py) | 分组实验与反馈路由 |
-| [RecRSI](examples/run_recrsi.py) | 从源码构建机制假设 | [DualEvolve](examples/run_dualevolve.py) | 研究分支与规则更新 |
-| [EvoRec](examples/run_evorec.py) | 可复用研究技能 | [VirtualMLE](examples/run_virtualmle.py) | 实验与会话记忆 |
-| [SERS](examples/run_sers.py) | 专家提案与排序 | [Self-EvolveRec](examples/run_self_evolverec.py) | 模型与诊断工具配对 |
+| 适配示例 | 主要改动 | 定制步骤 | 复用步数 | NDCG@10 |
+| --- | --- | --- | ---: | ---: |
+| [TBye](examples/run_tbye.py) | 等预算短训筛选与晋升 | 03, 04 | 11/13 | 0.0680 |
+| [VirtualMLE](examples/run_virtualmle.py) | 实验记忆与会话记忆 | 02, 12, 13 | 10/13 | 0.0693 |
+| [RecHarness](examples/run_recharness.py) | 选择探索方向与分组评测 | 03, 04, 11 | 10/13 | 0.0697 |
+| [DualEvolve](examples/run_dualevolve.py) | 跟踪研究分支并更新方向选择策略 | 02, 05, 13 | 10/13 | 0.0670 |
+| [EvoRec](examples/run_evorec.py) | 检索与更新可复用技能 | 02, 03, 12, 13 | 9/13 | 0.0690 |
+| [Self-EvolveRec](examples/run_self_evolverec.py) | 配对保留模型与诊断工具 | 02, 03, 09, 10, 13 | 8/13 | 0.0668 |
+| [RecRSI](examples/run_recrsi.py) | 从源码提出机制假设并核对实现 | 02–05, 07, 12 | 7/13 | 0.0697 |
+| [E2E-SER (SERS)](examples/run_sers.py) | 结合历史实验对专家提案排序 | 03–05, 09, 10, 13 | 7/13 | 0.0650 |
 
-建议从 [Try Before You Evolve](examples/run_tbye.py) 读起。它扩展方案生成和筛选，添加跨轮晋升策略，复用其余 11 步。`--check` 只做离线配置检查，去掉该参数会启动真实实验。可编辑脚本内的 `TASK`，或用 `--model` 覆盖模型。
+这组实验单独在 HSTU 上运行六轮，基线为 **0.0646**。表中分数反映 OpenRSE 对各论文策略的适配。脚本的默认轮数各异，运行前请核对 `TASK`。
+
+<details>
+<summary><strong>这些论文分别在解决哪些研究决策？</strong></summary>
+
+RecHarness 在生成提案之前选择探索方向，TBye 在生成提案之后选择值得完整训练的候选。下图按研究决策归类，覆盖的文献范围比八个可运行示例更广。
+
+[![按提议、执行和自进化三个阶段梳理文献中的研究决策与对应策略。](assets/readme/strategies.png)](assets/readme/strategies.png)
+
+</details>
+
+**建议从 [Try Before You Evolve](examples/run_tbye.py) 读起**。按 `TbyeBatchGenerator` → `TbyeProbeSelector` → `TbyePromotionPolicy` 查看候选生成、短训筛选与正式晋升。筛选器复用胜出候选的代码与训练参数，重新初始化权重训练。只有正式评测成绩能决定是否替换最优模型。
 
 ```sh
 python examples/run_tbye.py --check
 ```
+
+`--check` 只做离线配置检查。配置好 API 和训练环境后，去掉该参数即可启动真实实验。可以编辑脚本中的 `TASK`，或用 `--model` 覆盖模型 ID。
 
 ## 代码目录
 
@@ -245,7 +278,10 @@ src/openrse/
 docker/research/           可选 GPU 镜像
 ```
 
-三个阶段的目录结构一致。`flow.py` 编排步骤，`steps.py` 调用方法并校验结果，`interfaces.py` 定义输入和输出，`methods/` 存放具体实现。新增步骤方法或搜索策略可参考 [MethodRegistry](src/openrse/methods.py)。新增基准任务则通过[任务适配器](src/openrse/tasks/base.py)接入数据、执行与评分协议。
+三个阶段的目录结构一致。`flow.py` 编排步骤，`steps.py` 调用方法并校验结果，`interfaces.py` 定义输入和输出，`methods/` 存放具体实现。
+
+- **新增策略**。实现对应的[步骤接口](src/openrse/proposal/interfaces.py)，通过 [MethodRegistry](src/openrse/methods.py) 注册新方法。新增搜索策略使用 `register_policy`。
+- **新增任务**。实现 [TaskAdapter](src/openrse/tasks/base.py)，再通过 [`openrse.task_adapters` 入口组](src/openrse/tasks/__init__.py)注册适配器工厂。
 
 ### 查看与恢复实验
 
