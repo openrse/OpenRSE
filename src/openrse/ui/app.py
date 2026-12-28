@@ -38,6 +38,29 @@ def json_file(path):
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
 
 
+def acceptance_owner(path, runs_root):
+    """Return the owning study recorded for a non-main phase, or None when invalid."""
+    marker = path / ".acceptance-owner"
+    if not marker.is_file():
+        return None
+    try:
+        text = marker.read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
+        return None
+    if not text:
+        return None
+    recorded = Path(text)
+    if not recorded.is_absolute():
+        return None
+    try:
+        owner = recorded.resolve()
+    except (OSError, ValueError):
+        return None
+    if not owner.is_relative_to(runs_root) or not owner.is_dir():
+        return None
+    return owner
+
+
 def run_path(root, name):
     if not isinstance(name, str) or any(not RUN_SEGMENT.fullmatch(part) for part in name.split("/")):
         raise ValueError("无效研究编号")
@@ -504,6 +527,7 @@ def make_server(root, port=8517):
                     self.reply(workbench.start(data))
                 elif self.path == "/api/stop":
                     directory = run_path(root, data["run"])
+                    runs_root = (root / "runs").resolve()
                     if summarize(directory)["status"] not in {"running", "queued"}:
                         raise ValueError("这次研究没有运行中的任务")
                     report = json_file(directory / "acceptance.json")
@@ -512,7 +536,7 @@ def make_server(root, port=8517):
                         for phase in report["phases"]:
                             target = run_path(root, data["run"] if phase["label"] == "main"
                                               else data["run"] + "-" + phase["label"])
-                            if (target / ".acceptance-owner").read_text(encoding="utf-8") != str(directory):
+                            if acceptance_owner(target, runs_root) != directory:
                                 raise ValueError("阶段目录属于另一次研究")
                             if phase["status"] in {"pending", "running"}:
                                 (target / "cancel.requested").touch()
