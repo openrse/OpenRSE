@@ -3,6 +3,7 @@ import json
 from copy import deepcopy
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import tempfile
@@ -10,7 +11,7 @@ import threading
 import sys
 
 
-def observer_environment(*, gpu=False):
+def observer_environment(*, gpu=False, device=None):
     """The public execution environment shared by self-checks and final observations."""
     allowed = {"PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "SYSTEMDRIVE", "PATHEXT",
                "HOME", "USERPROFILE", "TEMP", "TMP", "TMPDIR", "LD_LIBRARY_PATH",
@@ -18,7 +19,14 @@ def observer_environment(*, gpu=False):
                "PROCESSOR_ARCHITECTURE", "PROCESSOR_ARCHITEW6432"}
     env = {key: value for key, value in os.environ.items() if key.upper() in allowed}
     if not gpu:
+        if device is not None:
+            raise ValueError("A GPU device was requested for a CPU-only observer")
         env["CUDA_VISIBLE_DEVICES"] = ""
+    elif device is not None:
+        match = re.fullmatch(r"gpu:(0|[1-9][0-9]*)", device) if isinstance(device, str) else None
+        if not match or int(match.group(1)) > 63:
+            raise ValueError("GPU device must use the gpu:N form")
+        env["CUDA_VISIBLE_DEVICES"] = match.group(1)
     return env
 
 

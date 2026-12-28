@@ -683,10 +683,11 @@ def observe(ctx, plan, attempt, location, measurement, parent, ledger, *, adapte
             raise BudgetExceeded("Stopped before the independent observation")
         try:
             timeout = min(check.timeout_seconds, remaining)
+            device = ctx.scenario.device if check.gpu else None
             if ctx.scenario.docker_source:
                 write_json(input_path, packet)
                 response = run_isolated(["python", "-I", "/observer.py", "/input.json"], mounts,
-                                        cwd="/tmp", gpu=check.gpu, timeout=timeout,
+                                        cwd="/tmp", gpu=check.gpu, device=device, timeout=timeout,
                                         capture_output=True, check=False)
             else:
                 from openrse.runtime.environment import run_local_observer
@@ -705,7 +706,7 @@ def observe(ctx, plan, attempt, location, measurement, parent, ledger, *, adapte
                             shutil.copyfile(mount.host, target)
                     write_json(input_path, packet)
                     response = run_local_observer(ctx.scenario.python, [script.resolve(), input_path.resolve()],
-                                                  view, timeout, gpu=check.gpu)
+                                                  view, timeout, gpu=check.gpu, device=device)
         except subprocess.TimeoutExpired as exc:
             if ledger and ledger.remaining_seconds() <= 0:
                 raise BudgetExceeded("Run wall-time budget exhausted during independent observation") from exc

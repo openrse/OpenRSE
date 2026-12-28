@@ -68,7 +68,8 @@ def check_task_runtime(config: AppConfig, *, baseline_only=False):
     check_executor_platform(scenario)
     if scenario.docker_source:
         from openrse.runtime.isolation import check_source_runtime
-        check_source_runtime(gpu=scenario.adapter in AUTORSE_ADAPTERS or bool(scenario.device))
+        check_source_runtime(gpu=scenario.adapter in AUTORSE_ADAPTERS or bool(scenario.device),
+                             device=scenario.device)
         return
     if config.model.backend == "litellm" and not baseline_only:
         from openrse.runtime.environment import check_bash

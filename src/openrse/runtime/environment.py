@@ -101,10 +101,10 @@ class HostEnvironmentConfig(BaseModel):
     env: dict[str, str] = Field(default_factory=dict)
 
 
-def run_local_observer(python, arguments, directory, timeout, *, gpu=False):
+def run_local_observer(python, arguments, directory, timeout, *, gpu=False, device=None):
     """Run a task observer with its selected interpreter and stop its process tree on timeout."""
     from openrse.execution.check_runner import observer_environment
-    env = observer_environment(gpu=gpu)
+    env = observer_environment(gpu=gpu, device=device)
     argv = [python, "-I", "-B", *map(str, arguments)]
     child = subprocess.Popen(argv, cwd=directory, env=env, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
