@@ -73,11 +73,10 @@ class MiniReasoner:
         from openrse.runtime.research_context import request_research_context
         facts = request_research_context(self.services, self.request)
         from openrse.workflow import write_json
-        from openrse.runtime.llm import redact
-        import os
+        from openrse.runtime.llm import provider_secrets, redact
 
         model = self.services.config.model
-        secrets = tuple(os.environ.get(k, "") for k in (model.api_key_env, model.api_base_env))
+        secrets = provider_secrets(model)
         mounts, hashes = {}, {}
         if ctx.scenario.source_mode == "source":
             payload, facts, mounts, hashes = _evidence_views(self.request, payload, workspace, facts, secrets)
@@ -153,12 +152,11 @@ class EvidenceReasoner:
             if not source.is_dir():
                 raise ValueError("The research decision's candidate source is missing")
             facts.update(repository=str(source.resolve()), source_sha256=source_digest(source))
-            import os
             model = self.services.config.model
             directory = self.request.ctx.run_dir / "rounds" / self.request.ctx.round_id / "agents" / ("direct-evidence-" + uuid4().hex[:12])
             directory.mkdir(parents=True)
             payload, facts, _, _ = _evidence_views(self.request, payload, directory, facts,
-                tuple(os.environ.get(k, "") for k in (model.api_key_env, model.api_base_env)), coding=True, native=True)
+                provider_secrets(model), coding=True, native=True)
             payload = {**payload, "research_context": facts}
         return self.services.reasoner.complete(task, {k: v for k, v in payload.items() if k != "_handoff"}, response_type)
 

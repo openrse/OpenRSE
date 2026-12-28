@@ -11,6 +11,7 @@ import re
 import time
 from openrse.contracts import ModelConfig
 from openrse.runtime.budget import begin_provider, end_provider
+from openrse.runtime.credentials import FIXED_CREDENTIAL_ENV_NAMES
 
 
 class ApiRequestError(RuntimeError):
@@ -109,6 +110,13 @@ def provider_kwargs(config: ModelConfig) -> dict[str, Any]:
     if base:
         kwargs["api_base"] = base
     return kwargs
+
+
+def provider_secrets(config: ModelConfig) -> tuple[str, ...]:
+    """Configured provider values plus fixed stored credentials, for removal and redaction."""
+    names = (config.api_key_env, config.api_base_env, *FIXED_CREDENTIAL_ENV_NAMES)
+    values = (os.environ.get(name) for name in names if name)
+    return tuple(dict.fromkeys(value for value in values if value))
 
 
 def redact(value: Any, secrets: tuple[str, ...] = ()) -> Any:

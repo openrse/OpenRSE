@@ -33,14 +33,14 @@ def execution_context(services, request, context):
     """Give coding roles the same bounded evidence views as research roles."""
     if request.ctx.scenario.source_mode != "source":
         return context
-    import os
     from openrse.workflow import write_json
     output = getattr(request, "output_dir", None) or request.directory / "agents" / "implementation-evidence"
     view = output.with_name(output.name + "-evidence")
     view.mkdir(parents=True, exist_ok=True)
     facts = request_research_context(services, request)
+    from openrse.runtime.llm import provider_secrets
     model = services.config.model
-    secrets = tuple(os.environ.get(k, "") for k in (model.api_key_env, model.api_base_env))
+    secrets = provider_secrets(model)
     payload, facts, mounts, hashes = _evidence_views(request, context, view, facts, secrets, coding=True)
     repository = getattr(request, "repository", None)
     prior = services.store.get("repository_evidence:" + repository.task_id) if repository else None

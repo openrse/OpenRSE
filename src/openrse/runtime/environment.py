@@ -19,6 +19,15 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 
+_SAFE_AGENT_ENV_NAMES = frozenset({
+    "PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "SYSTEMDRIVE", "PATHEXT",
+    "HOME", "USERPROFILE", "USER", "LOGNAME", "SHELL", "TERM",
+    "TEMP", "TMP", "TMPDIR", "TZ", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "LC_MESSAGES",
+    "LD_LIBRARY_PATH", "CUDA_PATH", "CUDA_HOME", "CUDA_VISIBLE_DEVICES",
+    "PROCESSOR_ARCHITECTURE", "PROCESSOR_ARCHITEW6432",
+})
+
+
 def resolve_bash() -> str:
     """Windows uses an explicit native Git Bash, never the WSL launcher."""
     configured = os.environ.get("OPENRSE_BASH")
@@ -136,9 +145,13 @@ class HostEnvironment:
         if not isinstance(action.get("command"), str):
             return {"returncode": -1, "output": "", "exception_info": "A string command is required."}
         bash = resolve_bash()
-        child_env = os.environ | self.config.env
-        for name in self.secret_env_names:
-            child_env.pop(name, None)
+        from openrse.runtime.credentials import FIXED_CREDENTIAL_ENV_NAMES
+        private_names = {name.upper() for name in (*self.secret_env_names, *FIXED_CREDENTIAL_ENV_NAMES)}
+        child_env = {name: value for name, value in os.environ.items()
+                     if name.upper() in _SAFE_AGENT_ENV_NAMES}
+        child_env.update(self.config.env)
+        child_env = {name: value for name, value in child_env.items()
+                     if name.upper() not in private_names}
         limit = self.config.timeout if timeout is None else min(timeout, self.config.timeout)
         if self.deadline is not None:
             limit = min(limit, self.deadline - time.monotonic())

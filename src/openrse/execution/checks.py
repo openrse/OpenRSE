@@ -218,8 +218,9 @@ def _observer_logs(services, request, root):
     """Freeze explicit log snapshots; their location never depends on artifact layout."""
     import os
     from openrse.runtime.research_context import _log_snapshot
+    from openrse.runtime.llm import provider_secrets
     model = services.config.model
-    secrets = tuple(os.environ.get(name, "") for name in (model.api_key_env, model.api_base_env))
+    secrets = provider_secrets(model)
     logs = {}
     for label, source in (("candidate", request.workspace), ("parent", request.ctx.champion.artifacts.workspace)):
         logs[label] = {}
