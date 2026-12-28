@@ -83,10 +83,13 @@ def canonical_predictions(task, raw, target, truth):
             raise ValueError(
                 "IntSR returned a different blinded candidate pool or row identity"
             )
+        scores = pred["scores"]
+        if scores.shape != candidates.shape:
+            raise ValueError("IntSR score shape differs from the blinded candidate matrix")
         order = np.argsort(
             np.argsort(canonical, axis=1, kind="stable"), axis=1, kind="stable"
         )
-        scores = np.take_along_axis(pred["scores"], order, axis=1)
+        scores = np.take_along_axis(scores, order, axis=1)
         np.savez(
             target,
             ids=truth["ids"],
