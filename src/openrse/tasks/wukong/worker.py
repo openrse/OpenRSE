@@ -109,10 +109,21 @@ def evaluate(base, data, out, cfg):
         with (preprocessing / "feature_processor.pkl").open("rb") as stream:
             processor = pickle.load(stream)
         processor.data_dir = str(work)
+        order_column = "__openrse_row_id"
         frame = processor.read_data(str(data / "validation_data.csv"), data_format="csv")
-        transform(processor, processor.preprocess(frame), "reloaded-valid")
+        frame = frame.with_row_index(order_column)
+        # Keep the injected row identity out of the fitted feature map so the
+        # model loader ignores it; it only records the input row order.
+        processor.feature_cols.append(
+            {"name": order_column, "dtype": "int", "type": "numeric", "active": True}
+        )
+        try:
+            transform(processor, processor.preprocess(frame), "reloaded-valid")
+        finally:
+            processor.feature_cols.pop()
         encoded = work / "reloaded-valid.parquet"
-        if not np.array_equal(pd.read_parquet(encoded, columns=[key])[key].to_numpy(), labels):
+        order = pd.read_parquet(encoded, columns=[order_column])[order_column].to_numpy()
+        if not np.array_equal(order, np.arange(len(labels))):
             raise ValueError("WuKong validation preprocessing changed sample order")
         params = json.loads((preprocessing / "inference_model.json").read_text())
         params["model_root"] = str(work / "reload")
