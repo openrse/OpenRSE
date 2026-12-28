@@ -7,7 +7,7 @@ from pathlib import Path
 import shutil
 import tempfile
 
-from openrse.config import archived_config, load_archived_config, save_config
+from openrse.config import archived_config, load_run_config, save_config
 from openrse.contracts import ArtifactBundle, BudgetConfig, CapabilityUpdate, ExperimentResult, MemoryRecord
 from openrse.execution.steps import validate_required_artifacts
 from openrse.orchestrator import ResearchOrchestrator
@@ -71,7 +71,7 @@ def prepare_continuation(parent, destination, budget_updates):
         if dest.exists():
             raise ValueError("Continuation directory already exists. Use resume for an existing run.")
         old.connection.execute("BEGIN")
-        config = load_archived_config(parent / "config.resolved.yaml")
+        config = load_run_config(parent, repair=True)
         if archived_config(old.get("config")) != config:
             raise ValueError("Parent configuration differs from the journal")
         controller = ResearchOrchestrator(config, parent)

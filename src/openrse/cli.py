@@ -149,10 +149,10 @@ def main(argv=None) -> int:
             print(json.dumps(ResearchOrchestrator(config, args.run_dir).run(), ensure_ascii=False, indent=2))
             return 0
         if args.command == "resume" and args.postprocess:
-            from openrse.config import load_archived_config
+            from openrse.config import load_run_config
             from openrse.postprocess import postprocess
             directory = args.run_dir.resolve()
-            report = postprocess(load_archived_config(directory / "config.resolved.yaml"),directory)
+            report = postprocess(load_run_config(directory),directory)
             print(json.dumps(report,ensure_ascii=False,indent=2))
             return int(not report["complete"])
         if args.command == "resume" and (args.run_dir / "acceptance.json").is_file():
@@ -200,8 +200,8 @@ def main(argv=None) -> int:
             return 0
         path = args.config if args.command in ("run", "baseline", "doctor", "check-api") else args.run_dir / "config.resolved.yaml"
         if args.command == "resume":
-            from openrse.config import load_archived_config
-            config = load_archived_config(path)
+            from openrse.config import load_run_config
+            config = load_run_config(args.run_dir)
         elif args.command == "run" and args.task:
             config = _research_template(args.task, preview=args.plan)
         else:

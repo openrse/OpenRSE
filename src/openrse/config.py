@@ -1,6 +1,7 @@
 from pathlib import Path
 import os
 import sys
+import tempfile
 import yaml
 from openrse.contracts import AppConfig
 from openrse.contracts import validate_protocol_id
@@ -140,7 +141,14 @@ def preview_definition(config: AppConfig):
 
 def save_config(config: AppConfig, path: Path) -> None:
     # ModelConfig only contains environment variable NAMES, never resolved credentials.
-    path.write_text(yaml.safe_dump(config.model_dump(mode="json"), allow_unicode=True), encoding="utf-8")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
+        temp = Path(handle.name)
+    try:
+        temp.write_text(yaml.safe_dump(config.model_dump(mode="json"), allow_unicode=True), encoding="utf-8")
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 def archived_config(raw: dict, *, base: Path | None = None) -> AppConfig:
@@ -169,6 +177,27 @@ def archived_config(raw: dict, *, base: Path | None = None) -> AppConfig:
 def load_archived_config(path: Path) -> AppConfig:
     raw = yaml.safe_load(path.read_text(encoding="utf-8"))
     return archived_config(raw, base=path.resolve().parent)
+
+
+def load_run_config(directory: Path, *, repair: bool = False) -> AppConfig:
+    """Load a run's resolved YAML, falling back to the journal if it is missing or corrupt."""
+    directory = Path(directory)
+    path = directory / "config.resolved.yaml"
+    try:
+        return load_archived_config(path)
+    except (OSError, yaml.YAMLError, ValueError) as failure:
+        if not (directory / "state.sqlite").is_file():
+            raise
+        from openrse.store import RunStore
+
+        with RunStore(directory, create=False) as store:
+            saved = store.get("config")
+        if saved is None:
+            raise failure
+        config = archived_config(saved)
+        if repair:
+            save_config(config, path)
+        return config
 
 
 def validate_inputs(config, leaves, *, checkpoint_from_prior=False):
