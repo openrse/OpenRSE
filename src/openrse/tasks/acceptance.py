@@ -3,6 +3,7 @@
 from importlib import import_module
 import json
 import hashlib
+import os
 from pathlib import Path
 
 from openrse.config import archived_config, check_executor_platform, load_archived_config
@@ -296,8 +297,14 @@ def run_task(task, config, run_dir, *, require_api=True):
     # otherwise use a sibling's caller-specified name between validation and use.
     for directory in sorted(phase_dirs):
         directory.mkdir(parents=True, exist_ok=True)
-        with (directory / ".acceptance-owner").open("x", encoding="utf-8") as handle:
-            handle.write(str(run_dir))
+        # Publish the complete owner marker atomically while keeping the
+        # exclusive claim that rejects a concurrent launch of the same directory.
+        staging = directory / f".acceptance-owner.{os.getpid()}.tmp"
+        staging.write_text(str(run_dir), encoding="utf-8")
+        try:
+            os.link(staging, directory / ".acceptance-owner")
+        finally:
+            staging.unlink()
     instances = {m: dict(method=m, selected_in=[], step_receipts=[])
                  for m in plan["assigned_methods"]}
     phases = [dict(label=p["label"], run_dir=str(d), status="pending", provider_attempts=0, provider_responses=0)
