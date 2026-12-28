@@ -76,8 +76,6 @@ class BuildPlanStep(WorkflowStep[PlanInput, PlanDetails]):
                 expected = dict(selected["execution"])
                 if selected.get("proposal_id") != request.proposal.proposal_id:
                     raise ValueError("Selected probe evidence refers to a different proposal")
-                if request.ctx.scenario.execution.initialization is not None:
-                    expected["initialization"] = request.ctx.scenario.execution.initialization
                 if research_execution(result.execution) != expected:
                     raise ValueError("Formal planner output differs from the selected probe research execution")
             from openrse.execution.interfaces import observation_capabilities, validate_observations

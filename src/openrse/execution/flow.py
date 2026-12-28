@@ -155,9 +155,6 @@ class ExecutionModule:
             raise ValueError("Selected probe belongs to a different plan, proposal, round, parent or protocol.")
         probe_settings = execution_evidence(self.services, ctx, probe)["candidate_execution"]
         formal_settings = execution_evidence(self.services, ctx, plan)["candidate_execution"]
-        explicit_initialization = ctx.scenario.execution.initialization
-        if explicit_initialization is not None and formal_settings["initialization"] == explicit_initialization:
-            probe_settings["initialization"] = explicit_initialization
         if probe_settings != formal_settings:
             raise ValueError("Formal research settings differ from the selected measured probe.")
         location, scope = _location(probe, ctx)
