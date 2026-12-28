@@ -9,6 +9,7 @@ from openrse.methods import MethodRegistry, MethodServices
 from openrse.proposal.interfaces import GenerateInput, KnowledgeInput, PlanInput, ScopeInput, SelectInput
 from openrse.proposal.steps import (
     BuildPlanStep, GenerateProposalsStep, ResolveScopeStep, RetrieveKnowledgeStep, SelectProposalStep,
+    validate_source_plan,
 )
 from openrse.tasks.base import InvalidProposalAction
 from openrse.workflow import step, write_json
@@ -77,6 +78,23 @@ class ProposalModule:
                     or plan.parent_id != (ctx.champion.experiment_id if ctx.champion else None)
                     or plan.protocol_id != ctx.scenario.protocol_id):
                 raise ValueError("Selected formal experiment does not match its proposal, parent or protocol")
+            request = PlanInput(ctx, proposal, scope, knowledge, selection)
+            validate_source_plan(self.services, request, plan.details)
+            implementation = self.services.config.probe_selection == "implementation"
+            expected_probe_id = selection.probe_experiment_id if implementation else None
+            expected_probe_version = selection.probe_code_version if implementation else None
+            if (plan.probe_experiment_id != expected_probe_id
+                    or plan.probe_code_version != expected_probe_version):
+                raise ValueError("Selected formal experiment probe binding differs from its selection")
+            if expected_probe_id:
+                raw_probe = self.services.store.get("execution_plan:" + expected_probe_id)
+                if raw_probe is None:
+                    raise ValueError("Selected implementation lacks its frozen probe plan")
+                probe = ExperimentPlan.model_validate(raw_probe)
+                if probe.proposal != proposal or probe.kind != "probe":
+                    raise ValueError("Selected implementation belongs to a different proposal")
+                if plan.details.observations != probe.details.observations:
+                    raise ValueError("Formal plan differs from the selected probe's frozen observations")
             directory = ctx.run_dir / "rounds" / ctx.round_id
             write_json(directory / "proposal.json", {"candidates": proposals.model_dump(mode="json"),
                                                       "selection": selection.model_dump(mode="json")})
