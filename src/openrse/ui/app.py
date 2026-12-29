@@ -11,6 +11,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
+import yaml
 
 from openrse.methods import build_registry
 from openrse.config import check_model, load_config, save_config
@@ -39,26 +40,107 @@ def json_file(path):
 
 
 def acceptance_owner(path, runs_root):
-    """Return the owning study recorded for a non-main phase, or None when invalid."""
-    marker = path / ".acceptance-owner"
-    if not marker.is_file():
+    """Return the owning study recorded for a phase, or None when invalid."""
+    from openrse.tasks.acceptance import acceptance_owner as shared_acceptance_owner
+    return shared_acceptance_owner(path, runs_root)
+
+
+def stop_report(directory):
+    """Strictly parse an existing acceptance report without side effects."""
+    path = directory / "acceptance.json"
+    if not path.exists():
         return None
+    if not path.is_file():
+        raise ValueError("验收报告 acceptance.json 不是普通文件")
     try:
-        text = marker.read_text(encoding="utf-8").strip()
-    except (OSError, ValueError):
+        report = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError("验收报告 acceptance.json 已损坏") from exc
+    if not isinstance(report, dict):
+        raise ValueError("验收报告 acceptance.json 格式无效")
+    recorded = report.get("run_dir")
+    if recorded is not None:
+        if not isinstance(recorded, str) or not recorded:
+            raise ValueError("验收报告 run_dir 字段无效")
+        if Path(recorded).resolve() != directory.resolve():
+            raise ValueError("验收报告的 run_dir 与当前研究不一致")
+    phases = report.get("phases")
+    if not isinstance(phases, list) or not phases:
+        raise ValueError("验收报告 phases 字段无效")
+    labels = set()
+    valid_statuses = {"pending", "running", "completed", "incomplete", "no_api_response",
+                      "failed", "cancelled", "interrupted"}
+    for phase in phases:
+        if not isinstance(phase, dict):
+            raise ValueError("验收报告 phase 格式无效")
+        label, status = phase.get("label"), phase.get("status")
+        if not isinstance(label, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", label):
+            raise ValueError("验收报告 phase label 无效")
+        if label in labels:
+            raise ValueError("验收报告 phase label 重复")
+        labels.add(label)
+        if not isinstance(status, str) or status not in valid_statuses:
+            raise ValueError("验收报告 phase 状态无效")
+    return report
+
+
+def stop_request(directory):
+    """Strictly parse the launch request YAML if present, with no side effects."""
+    request = launch_files(directory) / "config.requested.yaml"
+    if not request.exists():
         return None
-    if not text:
-        return None
-    recorded = Path(text)
-    if not recorded.is_absolute():
-        return None
+    if not request.is_file():
+        raise ValueError("请求配置不是普通文件")
     try:
-        owner = recorded.resolve()
-    except (OSError, ValueError):
-        return None
-    if not owner.is_relative_to(runs_root) or not owner.is_dir():
-        return None
-    return owner
+        return load_config(request)
+    except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as exc:
+        raise ValueError("请求配置文件已损坏") from exc
+
+
+def stop_status(directory, report):
+    """Read launch status without using the lenient display summarizer."""
+    raw = read_run(directory)
+    state = raw["state"]
+    summary = state.get("summary", {})
+    status = state.get("status", "queued")
+    if summary.get("stop_reason") == "cancelled":
+        status = "stopped"
+    if report is not None and not summary:
+        phases = [p["status"] for p in report["phases"]]
+        if "running" in phases:
+            status = "running"
+        elif any(s in {"failed", "no_api_response", "incomplete", "interrupted"} for s in phases):
+            status = "interrupted"
+    if not summary and status in {"queued", "running"}:
+        launch_path = launch_files(directory) / "launch.json"
+        launch = {}
+        if launch_path.is_file():
+            try:
+                loaded = json.loads(launch_path.read_text(encoding="utf-8"))
+                launch = loaded if isinstance(loaded, dict) else {}
+            except (OSError, ValueError):
+                launch = {}
+        if launch and not process_alive(launch.get("pid")):
+            status = "interrupted"
+    return status
+
+
+def stop_targets(root, directory, run_name, report):
+    """Validate every stop target path and owner without writing markers."""
+    runs_root = (root / "runs").resolve()
+    targets = []
+    for phase in report["phases"]:
+        label = phase["label"]
+        target_name = run_name if label == "main" else run_name + "-" + label
+        try:
+            target = run_path(root, target_name)
+        except ValueError as exc:
+            raise ValueError(f"阶段目录无效：{label}") from exc
+        if acceptance_owner(target, runs_root) != directory:
+            raise ValueError("阶段目录属于另一次研究")
+        if phase["status"] in {"pending", "running"}:
+            targets.append(target)
+    return targets
 
 
 def run_path(root, name):
@@ -527,24 +609,19 @@ def make_server(root, port=8517):
                     self.reply(workbench.start(data))
                 elif self.path == "/api/stop":
                     directory = run_path(root, data["run"])
-                    runs_root = (root / "runs").resolve()
-                    if summarize(directory)["status"] not in {"running", "queued"}:
+                    report = stop_report(directory)
+                    config = stop_request(directory)
+                    if stop_status(directory, report) not in {"running", "queued"}:
                         raise ValueError("这次研究没有运行中的任务")
-                    report = json_file(directory / "acceptance.json")
-                    if report:
-                        (directory / "cancel.requested").touch()
-                        for phase in report["phases"]:
-                            target = run_path(root, data["run"] if phase["label"] == "main"
-                                              else data["run"] + "-" + phase["label"])
-                            if acceptance_owner(target, runs_root) != directory:
-                                raise ValueError("阶段目录属于另一次研究")
-                            if phase["status"] in {"pending", "running"}:
-                                (target / "cancel.requested").touch()
-                    else:
-                        request = launch_files(directory) / "config.requested.yaml"
-                        if request.exists() and load_config(request).acceptance:
+                    if report is None:
+                        if config is not None and config.acceptance:
                             raise ValueError("研究阶段正在初始化，请在阶段创建后停止")
-                        (directory / "cancel.requested").touch()
+                        targets = []
+                    else:
+                        targets = stop_targets(root, directory, data["run"], report)
+                    (directory / "cancel.requested").touch()
+                    for target in targets:
+                        (target / "cancel.requested").touch()
                     self.reply({"message": "已请求停止；当前 API 请求返回后结束，训练进程会取消"})
                 else:
                     self.reply({"error": "未知操作"}, 404)

@@ -5,6 +5,7 @@ import json
 import hashlib
 import os
 from pathlib import Path
+import tempfile
 
 from openrse.config import archived_config, check_executor_platform, load_archived_config
 from openrse.contracts import MethodsConfig
@@ -278,6 +279,52 @@ def refresh_report(run_dir, *, persist=True):
     return report
 
 
+def normalize_acceptance_owner(text):
+    """Normalize owner marker text; writes omit newline, reads accept surrounding whitespace."""
+    if not isinstance(text, str):
+        return None
+    text = text.strip()
+    return text or None
+
+
+def acceptance_owner(path, runs_root):
+    """Return the resolved owning study recorded for a phase directory, or None when invalid."""
+    marker = Path(path) / ".acceptance-owner"
+    if not marker.is_file():
+        return None
+    try:
+        text = normalize_acceptance_owner(marker.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not text:
+        return None
+    recorded = Path(text)
+    if not recorded.is_absolute():
+        return None
+    try:
+        owner = recorded.resolve()
+        runs_root = Path(runs_root).resolve()
+    except (OSError, ValueError):
+        return None
+    if not owner.is_relative_to(runs_root) or not owner.is_dir():
+        return None
+    return owner
+
+
+def publish_acceptance_owner(directory, run_dir):
+    """Publish a complete owner marker from a private staging file, never overwriting."""
+    directory = Path(directory)
+    staging_fd, staging_name = tempfile.mkstemp(
+        prefix=f".acceptance-owner.{os.getpid()}.tmp.", dir=directory)
+    staging = Path(staging_name)
+    try:
+        with os.fdopen(staging_fd, "w", encoding="utf-8") as handle:
+            handle.write(str(run_dir))
+        os.link(staging, directory / ".acceptance-owner")
+    finally:
+        staging.unlink(missing_ok=True)
+
+
 def run_task(task, config, run_dir, *, require_api=True):
     """Execute all declared phases. Use fresh directories so another run is never replayed."""
     if config.scenario.adapter != task:
@@ -297,14 +344,9 @@ def run_task(task, config, run_dir, *, require_api=True):
     # otherwise use a sibling's caller-specified name between validation and use.
     for directory in sorted(phase_dirs):
         directory.mkdir(parents=True, exist_ok=True)
-        # Publish the complete owner marker atomically while keeping the
-        # exclusive claim that rejects a concurrent launch of the same directory.
-        staging = directory / f".acceptance-owner.{os.getpid()}.tmp"
-        staging.write_text(str(run_dir), encoding="utf-8")
-        try:
-            os.link(staging, directory / ".acceptance-owner")
-        finally:
-            staging.unlink()
+        # Publish the complete owner marker atomically from a unique staging
+        # file while keeping the exclusive claim that rejects concurrent launches.
+        publish_acceptance_owner(directory, run_dir)
     instances = {m: dict(method=m, selected_in=[], step_receipts=[])
                  for m in plan["assigned_methods"]}
     phases = [dict(label=p["label"], run_dir=str(d), status="pending", provider_attempts=0, provider_responses=0)
@@ -345,7 +387,12 @@ def resume_task(run_dir):
         for phase in previous["phases"]:
             directory = Path(phase["run_dir"])
             owner = directory / ".acceptance-owner"
-            if not owner.is_file() or owner.read_text(encoding="utf-8") != str(run_dir):
+            try:
+                recorded = normalize_acceptance_owner(
+                    owner.read_text(encoding="utf-8")) if owner.is_file() else None
+            except (OSError, ValueError):
+                recorded = None
+            if recorded != str(run_dir):
                 raise ValueError("Phase directory has a different acceptance owner")
             # Older single studies and direct leaf resumes may hold only the
             # controller's lock. Do not replace their live report with a failed resume.
