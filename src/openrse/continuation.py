@@ -159,8 +159,7 @@ def prepare_continuation(parent, destination, budget_updates):
                         "source_experiment": prefix + record.source_experiment,
                         "evidence": [str(parent) + "#" + evidence for evidence in record.evidence]})
             with RunStore(stage) as new, new.locked():
-                new.set("config", config.model_dump(mode="json"))
-                new.set("run_mode", "research")
+                new.put_once_run(config.model_dump(mode="json"), "research")
                 new.set("status", "initialized")
                 new.set("continuation", lineage)
                 if lineage["images"]:

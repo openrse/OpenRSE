@@ -92,15 +92,20 @@ class ResearchOrchestrator:
         with (lease(device_path("controller:"+device)) if device else nullcontext(),
               execution_scope(store, self.config.scenario, local_runtime) if source_task else nullcontext()):
             serialized = self.config.model_dump(mode="json")
-            saved_config = store.get("config")
-            # Configurations from the first framework slice omit methods: all default.
-            if saved_config is not None and archived_config(saved_config).model_dump(mode="json") != serialized:
-                raise ValueError("Run configuration differs from its saved state.")
-            store.put_once("config", serialized)
             mode = "baseline_only" if baseline_only else "research"
-            if store.get("run_mode", mode) != mode:
-                raise ValueError("Run mode changed; start a new run.")
-            store.put_once("run_mode", mode)
+            saved_config = store.get("config")
+            saved_mode = store.get("run_mode")
+            if saved_config is None and saved_mode is None:
+                store.put_once_run(serialized, mode)
+            elif saved_config is None or saved_mode is None:
+                raise ValueError("Run journal is missing its saved configuration or run mode.")
+            else:
+                store.run_mode()
+                # Configurations from the first framework slice omit methods: all default.
+                if archived_config(saved_config).model_dump(mode="json") != serialized:
+                    raise ValueError("Run configuration differs from its saved state.")
+                if saved_mode != mode:
+                    raise ValueError("Run mode changed; start a new run.")
             saved_methods = store.get("methods")
             if saved_methods is not None and saved_methods != selected_methods:
                 raise ValueError("Run method implementations changed; start a new run.")

@@ -13,6 +13,9 @@ import time
 from openrse.contracts import MemoryRecord, validate_protocol_id
 
 
+RUN_MODES = frozenset({"research", "baseline_only"})
+
+
 def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, allow_nan=False, sort_keys=True)
 
@@ -121,6 +124,35 @@ class RunStore:
                 "INSERT OR IGNORE INTO state(key,value) VALUES (?,?)", (key, _json(value))
             )
             return cursor.rowcount == 1
+
+    def run_mode(self) -> str:
+        """Return the journal's validated mode without inferring a default."""
+        mode = self.get("run_mode")
+        if mode is None:
+            raise ValueError("Run journal is missing its saved run mode")
+        if mode not in RUN_MODES:
+            raise ValueError(f"Run journal has an unknown run mode: {mode!r}")
+        return mode
+
+    def put_once_run(self, config: Any, mode: str) -> bool:
+        """Commit the initial configuration and run mode together, never overwriting them."""
+        self._writeable()
+        if mode not in RUN_MODES:
+            raise ValueError(f"Unsupported run mode: {mode!r}")
+        with self.connection:
+            config_row = self.connection.execute(
+                "INSERT OR IGNORE INTO state(key,value) VALUES (?,?)",
+                ("config", _json(config)),
+            )
+            mode_row = self.connection.execute(
+                "INSERT OR IGNORE INTO state(key,value) VALUES (?,?)",
+                ("run_mode", _json(mode)),
+            )
+            if config_row.rowcount == 1 and mode_row.rowcount == 1:
+                return True
+            if config_row.rowcount == 0 and mode_row.rowcount == 0:
+                return False
+            raise ValueError("Run journal has only one of its configuration and run mode")
 
     def _event(self, kind: str, details: dict[str, Any]) -> None:
         self.connection.execute(

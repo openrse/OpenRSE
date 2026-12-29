@@ -293,7 +293,7 @@ def main(argv=None) -> int:
             return _task_result(run_task(config.scenario.adapter, config, run_dir))
         if args.command == "resume":
             with RunStore(run_dir, create=False) as store:
-                baseline_only = store.get("run_mode") == "baseline_only"
+                baseline_only = store.run_mode() == "baseline_only"
                 summary = ResearchOrchestrator(config, run_dir).archived_summary(store)
                 if summary is not None:
                     print(json.dumps(summary, ensure_ascii=False, indent=2))

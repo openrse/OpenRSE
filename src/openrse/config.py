@@ -154,8 +154,13 @@ def save_config(config: AppConfig, path: Path) -> None:
 def archived_config(raw: dict, *, base: Path | None = None) -> AppConfig:
     """Read a frozen journal or request. Before executor selection source jobs used Docker."""
     # Defaults belong to the original authorization, not to the installed release.
+    if not isinstance(raw, dict):
+        raise ValueError("Archived configuration must be a mapping")
     raw = dict(raw)
-    budget = dict(raw.get("budget", {}))
+    budget_raw = raw.get("budget", {})
+    if not isinstance(budget_raw, dict):
+        raise ValueError("Archived configuration budget must be a mapping")
+    budget = dict(budget_raw)
     budget.setdefault("max_calls", 150)
     budget.setdefault("max_calls_per_round", None)
     budget.setdefault("min_agent_calls", 1)
@@ -180,20 +185,21 @@ def load_archived_config(path: Path) -> AppConfig:
 
 
 def load_run_config(directory: Path, *, repair: bool = False) -> AppConfig:
-    """Load a run's resolved YAML, falling back to the journal if it is missing or corrupt."""
+    """Load resolved YAML, using a complete journal only when YAML is missing or corrupt."""
     directory = Path(directory)
     path = directory / "config.resolved.yaml"
+    if not (directory / "state.sqlite").is_file():
+        return load_archived_config(path)
+    from openrse.store import RunStore
+
+    with RunStore(directory, create=False) as store:
+        store.run_mode()
+        saved = store.get("config")
     try:
         return load_archived_config(path)
-    except (OSError, yaml.YAMLError, ValueError) as failure:
-        if not (directory / "state.sqlite").is_file():
-            raise
-        from openrse.store import RunStore
-
-        with RunStore(directory, create=False) as store:
-            saved = store.get("config")
+    except (OSError, yaml.YAMLError, ValueError):
         if saved is None:
-            raise failure
+            raise ValueError("Run journal is missing its saved configuration")
         config = archived_config(saved)
         if repair:
             save_config(config, path)
