@@ -4,6 +4,7 @@ import json
 import os
 import tempfile
 import time
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Callable
 from openrse.runtime.llm import ApiRequestError
@@ -14,6 +15,9 @@ import sys
 
 class InterruptedStepError(RuntimeError):
     pass
+
+
+_staged_writer: ContextVar[object | None] = ContextVar("openrse_staged_writer", default=None)
 
 
 RETRYABLE_RESEARCH_STEPS = frozenset({
@@ -58,6 +62,10 @@ def json_data(value):
 
 
 def write_json(path: Path, value) -> None:
+    stage = _staged_writer.get()
+    if stage is not None:
+        stage.write_json(Path(path), value)
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
         temp = Path(handle.name)
@@ -69,13 +77,18 @@ def write_json(path: Path, value) -> None:
 
 
 def step(store, round_id: str, name: str, action: Callable, *, method: dict | None = None,
-         scope_id: str | None = None):
+         scope_id: str | None = None, input_sha256: str | None = None):
     key = f"step:{scope_id or round_id}:{name}"
     details = {"method": method, "scope_id": scope_id or round_id}
+    if input_sha256 is not None:
+        details["inputs_sha256"] = input_sha256
     saved = store.get(key)
     if saved:
         if saved.get("method") != method:
             raise InterruptedStepError(f"Step {round_id}/{name} method changed; use a new run.")
+        if input_sha256 is not None and saved.get("inputs_sha256") != input_sha256:
+            raise InterruptedStepError(
+                f"Step {round_id}/{name} inputs changed; use a new scope.")
         if saved["status"] == "success":
             emit_progress(round_id, name, "cached")
             return saved["output"]
@@ -96,12 +109,15 @@ def step(store, round_id: str, name: str, action: Callable, *, method: dict | No
                              and (experiment_dir / command_dir / "receipt.json").is_file())
         if not resumable_reasoning and not resumable_command:
             raise InterruptedStepError(f"Step {round_id}/{name} is {saved['status']}; inspect the run before retrying.")
-    store.checkpoint(key, {"status": "running", "method": method}, round_id, name, details)
+    identity = {"method": method}
+    if input_sha256 is not None:
+        identity["inputs_sha256"] = input_sha256
+    store.checkpoint(key, {"status": "running", **identity}, round_id, name, details)
     started = time.monotonic()
     emit_progress(round_id, name, "running")
     try:
         value = json_data(_run_action(store, round_id, name, action))
-        store.checkpoint(key, {"status": "success", "output": value, "method": method}, round_id, name, details)
+        store.checkpoint(key, {"status": "success", "output": value, **identity}, round_id, name, details)
         emit_progress(round_id, name, "success", time.monotonic() - started)
         return value
     except BaseException as exc:
@@ -117,7 +133,7 @@ def step(store, round_id: str, name: str, action: Callable, *, method: dict | No
                      (isinstance(exc, KeyboardInterrupt) or getattr(exc, "resumable_check", False)))
         resumable = resumable or (name in RETRYABLE_RESEARCH_STEPS and _transient_diagnostic(failure))
         status = "interrupted" if resumable else "failed"
-        store.checkpoint(key, {"status": status, "method": method, **failure}, round_id, name, details | failure)
+        store.checkpoint(key, {"status": status, **identity, **failure}, round_id, name, details | failure)
         emit_progress(round_id, name, "failed", time.monotonic() - started)
         raise
 

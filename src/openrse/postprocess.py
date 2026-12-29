@@ -243,27 +243,36 @@ def postprocess(config, directory, *, registry=None):
                 original = store.get(key)
                 if original and original["method"] != step.identity:
                     raise ValueError("Postprocessing step changed implementation")
-                published = step.name == "apply_update" and store.get("capability_publication:" + exp)
-                if published and published.get("input_sha256") == update_input_sha256(request):
+                is_update = step.name == "apply_update"
+                fingerprint = update_input_sha256(request) if is_update else None
+                published = is_update and store.get("capability_publication:" + exp)
+                if published and published.get("input_sha256") == fingerprint:
                     if (
-                        published["source"] != result.code_version
-                        or published["method"] != step.identity
-                        or any(file_digest(Path(p)) != h for p, h in published["hashes"].items())
+                        published.get("source") != result.code_version
+                        or published.get("method") != step.identity
+                        or any(file_digest(Path(p)) != h for p, h in (published.get("hashes") or {}).items())
                     ):
                         raise ValueError("Source or files differ from the published update")
                     return (
                         step.output_adapter.validate_python(published["output"]),
                         "capability_publication:" + exp,
                     )
-                if reuse and original and original["status"] == "success":
+                if not is_update and reuse and original and original["status"] == "success":
                     return step.run(request, scope_id=original_scope), key
                 index = 1
                 while True:
                     suffix = f"{scope}:postprocess-{index}"
                     candidate_key = f"step:{suffix}:{step.name}"
                     candidate = store.get(candidate_key)
-                    if not candidate or candidate.get("status") == "success":
+                    if not candidate:
                         break
+                    if candidate.get("status") == "success":
+                        if not is_update:
+                            break
+                        # A stale publication or missing/mismatched input fingerprint
+                        # must recompute in a new scope, never reuse an old success.
+                        index += 1
+                        continue
                     index += 1
                 if not candidate:
                     unresolved = [

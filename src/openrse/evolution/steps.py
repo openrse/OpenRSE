@@ -60,17 +60,22 @@ class ApplyUpdateStep(WorkflowStep[UpdateInput, UpdateReceipt]):
                 method = registry.bind(self.spec, replace(services, store=stage), self.output_adapter.validate_python)
                 receipt = method(request)
                 self.validate_result(request, receipt)
-                capabilities = stage.get("capabilities", {})
+                capabilities = stage.get("capabilities", {}) or {}
                 hashes = {}
                 for update in receipt.updates:
                     capabilities[update.target] = update.model_dump(mode="json")
-                    hashes.update({str(path): file_digest(path) for path in update.artifacts.values()})
+                    for path in update.artifacts.values():
+                        staged = services.store.resolve_artifact_path(path)
+                        hashes[str(path)] = file_digest(staged)
                 stage.set("capabilities", capabilities)
                 stage.set(key, {"method": self.identity, "source": result.code_version,
                                 "input_sha256": fingerprint, "hashes": hashes,
                                 "output": receipt.model_dump(mode="json")})
             return receipt
         self.method = publish
+
+    def checkpoint_input_sha256(self, request: UpdateInput) -> str:
+        return update_input_sha256(request)
 
     def restore_checkpoint(self, request: UpdateInput, scope_id: str | None) -> None:
         # Publication can survive a crash immediately before the normal step receipt.
@@ -80,12 +85,15 @@ class ApplyUpdateStep(WorkflowStep[UpdateInput, UpdateReceipt]):
         published = store.get(f"capability_publication:{request.result.experiment_id}")
         if published and published.get("input_sha256") == update_input_sha256(request):
             from pathlib import Path
-            if (published["method"] != self.identity or published["source"] != request.result.code_version
-                    or any(file_digest(Path(path)) != digest for path, digest in published["hashes"].items())):
+            if (published.get("method") != self.identity or published.get("source") != request.result.code_version
+                    or any(file_digest(Path(path)) != digest for path, digest in (published.get("hashes") or {}).items())):
                 raise ValueError("Published capability version or artifact changed")
             if saved and saved["status"] == "running" and saved["method"] == self.identity:
-                store.checkpoint(key, {"status": "success", "method": self.identity, "output": published["output"]},
-                                 request.ctx.round_id, self.name, {"recovered_publication": True})
+                store.checkpoint(key, {
+                    "status": "success", "method": self.identity,
+                    "inputs_sha256": update_input_sha256(request),
+                    "output": published["output"],
+                }, request.ctx.round_id, self.name, {"recovered_publication": True})
 
     def validate_result(self, request: UpdateInput, result: UpdateReceipt) -> None:
         if result.after_version < request.ctx.memory_version:
@@ -101,6 +109,7 @@ class ApplyUpdateStep(WorkflowStep[UpdateInput, UpdateReceipt]):
             if not update.target.strip() or not update.version.strip():
                 raise ValueError("Capability updates require a target and a version.")
             for path in update.artifacts.values():
-                if not path.is_file():
+                resolved = self.services.store.resolve_artifact_path(path)
+                if not resolved.is_file():
                     raise ValueError(f"Capability update artifact does not exist: {path}")
 
