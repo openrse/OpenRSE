@@ -617,11 +617,23 @@ def _evidence_views(request, payload, workspace, facts, secrets, *, coding=False
                 mounts[target_parent] = str((workspace / "parent").resolve())
             facts.update(parent_repository=target_parent, parent_source_sha256=source_digest(parent))
             remap.append((parent.resolve(), target_parent))
+    supplied = payload.get("input", {}) if isinstance(payload, dict) else {}
+    visible_digests = {}
     for label, (root, original_source, subject) in roots.items():
         staged = workspace / "evidence_artifacts" / label
         staged.mkdir(parents=True, exist_ok=True)
         guest = f"/evidence/{label}" if isolated else str(staged.resolve())
         files, digests = {}, {}
+        # A checker may already have a role-specific artifact view. Its packet
+        # and the raw research facts must refer to the same self-test mounts.
+        view = supplied.get(label + "_artifacts")
+        if isinstance(view, str):
+            view = Path(view).resolve()
+            if (view.is_relative_to(ctx.run_dir.resolve()) and view.name == label
+                    and view.parent.name == "artifact_views" and view.is_dir()):
+                if root is not None:
+                    remap.append((root.resolve(), guest))
+                root = view
         for relative_name, file in evidence_artifact_files(root).items():
             relative = Path(relative_name)
             if file.name in EVIDENCE_RECEIPTS:
@@ -654,6 +666,7 @@ def _evidence_views(request, payload, workspace, facts, secrets, *, coding=False
                     remap.append((file.resolve(), target))
                 files[relative.as_posix()] = target
                 digests[relative.as_posix()] = hashes[str(file.resolve())]
+        visible_digests.update({files[name]: digest for name, digest in digests.items()})
         origin = _evidence_origin(original_source, subject, ctx, label)
         origin["source_sha256"] = source_digest(original_source)
         log_staged = workspace / "command_logs" / label
@@ -681,7 +694,6 @@ def _evidence_views(request, payload, workspace, facts, secrets, *, coding=False
         for label, stages in facts.get("command_logs", {}).items() for stage, entry in stages.items()
         if entry.get("status") != "available"]
     # Grouping code gets the already sanitized public projection and prediction inputs.
-    supplied = payload.get("input", {}) if isinstance(payload, dict) else {}
     # The checker receives the same explicit, hash-bound snapshots during its
     # self-test and final execution. They are never an implicit artifact subdir.
     for role, stages in supplied.get("command_logs", {}).items():
@@ -718,6 +730,12 @@ def _evidence_views(request, payload, workspace, facts, secrets, *, coding=False
     def visible(value):
         if isinstance(value, dict):
             mapped = {key: visible(item) for key, item in value.items()}
+            if isinstance(value.get("artifact_sha256"), dict):
+                mapped["artifact_sha256"] = {
+                    target: visible_digests.get(target, digest)
+                    for key, digest in value["artifact_sha256"].items()
+                    for target in (visible(key),)
+                }
             path = value.get("path")
             view = receipt_views.get(path.replace("\\", "/")) if isinstance(path, str) else None
             if (view and value.get("sha256") == view["source_sha256"]
