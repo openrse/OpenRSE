@@ -7,6 +7,7 @@ from openrse.contracts import AgentTask, ReasoningHandoff
 from openrse.runtime.budget import agent_limits, call_context, completion_groups, is_feedback_method
 from openrse.runtime.research_context import _material, _evidence_views
 from openrse.runtime.submission import DelegatedTaskError
+from openrse.runtime.llm import provider_secrets, redact
 
 
 REASONING = {
@@ -73,13 +74,13 @@ class MiniReasoner:
         from openrse.runtime.research_context import request_research_context
         facts = request_research_context(self.services, self.request)
         from openrse.workflow import write_json
-        from openrse.runtime.llm import provider_secrets, redact
 
         model = self.services.config.model
         secrets = provider_secrets(model)
         mounts, hashes = {}, {}
         if ctx.scenario.source_mode == "source":
             payload, facts, mounts, hashes = _evidence_views(self.request, payload, workspace, facts, secrets)
+        facts = redact(facts, secrets)
         packet = {**payload, "research_context": facts} if ctx.scenario.source_mode == "source" else payload
         packet = redact(packet, secrets)
         if handoff is not None:
@@ -135,7 +136,7 @@ class MiniReasoner:
             raise ValueError("Research reasoning changed read-only evidence")
         if result.status != "success":
             raise DelegatedTaskError(result)
-        return response_type.model_validate(result.data["result"])
+        return response_type.model_validate(redact(result.data["result"], secrets))
 
 
 class EvidenceReasoner:
@@ -144,6 +145,9 @@ class EvidenceReasoner:
         self.services, self.request = services, request
 
     def complete(self, task, payload, response_type):
+        model = self.services.config.model
+        secrets = provider_secrets(model)
+        task = redact(task, secrets)
         if self.request.ctx.scenario.source_mode == "source":
             from openrse.runtime.research_context import request_research_context
             from openrse.runtime.workspace import source_digest
@@ -152,13 +156,15 @@ class EvidenceReasoner:
             if not source.is_dir():
                 raise ValueError("The research decision's candidate source is missing")
             facts.update(repository=str(source.resolve()), source_sha256=source_digest(source))
-            model = self.services.config.model
             directory = self.request.ctx.run_dir / "rounds" / self.request.ctx.round_id / "agents" / ("direct-evidence-" + uuid4().hex[:12])
             directory.mkdir(parents=True)
             payload, facts, _, _ = _evidence_views(self.request, payload, directory, facts,
-                provider_secrets(model), coding=True, native=True)
+                secrets, coding=True, native=True)
             payload = {**payload, "research_context": facts}
-        return self.services.reasoner.complete(task, {k: v for k, v in payload.items() if k != "_handoff"}, response_type)
+        payload = redact({k: v for k, v in payload.items() if k != "_handoff"}, secrets)
+        result = self.services.reasoner.complete(task, payload, response_type)
+        sanitized = redact(result.model_dump(mode="json"), secrets) if hasattr(result, "model_dump") else redact(result, secrets)
+        return response_type.model_validate(sanitized)
 
 
 class HarnessRegistry:

@@ -10,7 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from openrse.contracts import AgentTask, AgentTaskResult
 from openrse.runtime.budget import BudgetExceeded
 from openrse.runtime.context import source_snapshot
-from openrse.runtime.llm import redact, schema_feedback
+from openrse.runtime.llm import provider_secrets, redact, schema_feedback, secret_values
+from openrse.runtime.credentials import FIXED_CREDENTIAL_ENV_NAMES
 
 SUBMISSION_VERSION = "2"
 
@@ -140,7 +141,12 @@ def validate_submission(request: AgentTask, before: dict[str, str]) -> Submissio
 class SubmissionGate:
     """Return invalid submits as tool observations; keep the upstream loop intact."""
     def __init__(self, env, request: AgentTask, before: dict[str, str], secrets: tuple[str, ...], ledger, submission_dir=None):
-        self.env, self.request, self.before, self.secrets, self.ledger = env, request, before, secrets, ledger
+        self.env, self.request, self.before, self.ledger = env, request, before, ledger
+        # Always include fixed stored credential values alongside configured values.
+        self.secrets = tuple(dict.fromkeys((
+            *(value for value in secrets if value),
+            *secret_values(*FIXED_CREDENTIAL_ENV_NAMES),
+        )))
         self.working_request = request.model_copy(update={"output_dir": submission_dir}) if submission_dir else request
         self.attempts: list[dict] = []
         self.submission: Submission | None = None
@@ -194,7 +200,12 @@ class SubmissionGate:
     def execute(self, action, **kwargs):
         from minisweagent.exceptions import InterruptAgentFlow, Submitted
         try:
-            return self.env.execute(action, **kwargs)
+            result = self.env.execute(action, **kwargs)
+            if isinstance(result, dict):
+                result = {**result,
+                          "output": redact(result.get("output", ""), self.secrets),
+                          "exception_info": redact(result.get("exception_info", ""), self.secrets)}
+            return result
         except Submitted:
             record = self.validate_current()
             if self.submission is not None:
@@ -217,19 +228,24 @@ class SubmissionGate:
         return {"submission_version": SUBMISSION_VERSION, "attempts": self.attempts}
 
 
-def _tool_evidence(messages):
+def _tool_evidence(messages, secrets: tuple[str, ...] = ()):
     """Carry a bounded sample of tool observations into the submit-only turn."""
+    if not secrets:
+        secrets = secret_values(*FIXED_CREDENTIAL_ENV_NAMES)
     observations = []
     seen = set()
     for message in reversed(messages):
         if message["role"] != "tool":
             continue
-        text = str(message.get("content", "")).strip()
+        # Redact the complete observation before bounding it, so a credential
+        # crossing the 650/230-character boundary cannot leak a fragment.
+        text = str(redact(str(message.get("content", "")), secrets)).strip()
         if not text or text in seen:
             continue
         seen.add(text)
         excerpt = text if len(text) <= 900 else text[:650] + "\n[truncated]\n" + text[-230:]
-        observations.append({"tool_call_id": message["tool_call_id"], "observation": excerpt})
+        observations.append({"tool_call_id": redact(str(message.get("tool_call_id", "")), secrets),
+                             "observation": excerpt})
         if len(observations) == 8:
             break
     return list(reversed(observations))
@@ -265,11 +281,14 @@ def submit_result(model, config, request, gate, exploration_messages):
         "parameters": request.response_type.model_json_schema(),
     }}]
     kwargs = provider_kwargs(config)
-    secrets = tuple(kwargs.get(name, "") for name in ("api_key", "api_base"))
-    packet = redact({"evidence": handoff.evidence, "tool_observations": _tool_evidence(exploration_messages)},
-                    secrets)
+    secrets = tuple(dict.fromkeys((
+        *provider_secrets(config),
+        *(str(kwargs[name]) for name in ("api_key", "api_base") if kwargs.get(name)),
+    )))
+    packet = redact({"evidence": handoff.evidence,
+                     "tool_observations": _tool_evidence(exploration_messages, secrets)}, secrets)
     messages = [
-        {"role": "system", "content": handoff.instructions},
+        {"role": "system", "content": redact(handoff.instructions, secrets)},
         {"role": "user", "content": json.dumps(packet, ensure_ascii=False, allow_nan=False)},
     ]
     model.begin_submission()
