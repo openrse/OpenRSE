@@ -262,7 +262,6 @@ class ResearchOrchestrator:
                     winner = ExperimentResult.model_validate(store.get("champion"))
                     holdout = self.run_dir / "holdout"
                     holdout.mkdir(exist_ok=True)
-                    shutil.copy2(winner.artifacts.files["checkpoint"],holdout / "checkpoint.npz")
                     score = self._run_holdout(services.jobs, adapter, winner, holdout)
                     store.set("holdout", score | {"candidate":winner.experiment_id})
                 store.set("export_reason", reason)
@@ -270,6 +269,8 @@ class ResearchOrchestrator:
             except BaseException as exc:
                 self._record_controller_error(store, exc)
                 raise
+
+    _HOLDOUT_SCORE_FAILURE = "score.failed.json"
 
     def _run_holdout(self, jobs, adapter, winner, holdout: Path) -> dict:
         """Run one holdout attempt whose receipt, checkpoint and score share a directory."""
@@ -284,40 +285,69 @@ class ResearchOrchestrator:
                 parsed = None
             if isinstance(parsed, dict):
                 existing = parsed
-        command = None
+        candidate = adapter.holdout_command(workspace, attempt)
+        command = candidate
         legacy = False
-        if existing is not None:
-            candidate = adapter.holdout_command(workspace, attempt)
-            if self._receipt_matches_command(existing, candidate):
-                command = candidate
-            else:
-                legacy_command = adapter.holdout_command(workspace, holdout)
-                # Before per-attempt directories, only ``holdout/job`` existed and
-                # shared ``holdout/test.json``. Later job-N dirs are not trusted to
-                # claim that shared file because a failed earlier attempt may own it.
-                if attempt.name == "job" and self._receipt_matches_command(existing, legacy_command):
-                    legacy, command = True, legacy_command
-                else:
-                    command = candidate
-        if not legacy:
+        if (existing is not None and attempt.name == "job"
+                and not self._receipt_matches_command(existing, candidate)):
+            legacy_command = adapter.holdout_command(workspace, holdout)
+            # Before per-attempt directories, only ``holdout/job`` existed and
+            # shared ``holdout/test.json``. Later job-N dirs are not trusted to
+            # claim that shared file because a failed earlier attempt may own it.
+            if self._receipt_matches_command(existing, legacy_command):
+                legacy, command = True, legacy_command
+        if not receipt_path.exists():
             attempt.mkdir(parents=True, exist_ok=True)
             shutil.copy2(winner.artifacts.files["checkpoint"], attempt / "checkpoint.npz")
-            if command is None:
-                command = adapter.holdout_command(workspace, attempt)
-        if legacy and existing.get("status") == "success":
-            score_path = attempt / "test.json"
-            if not score_path.is_file():
-                score_path = holdout / "test.json"
+            root_checkpoint = holdout / "checkpoint.npz"
+            if not root_checkpoint.exists():
+                shutil.copy2(winner.artifacts.files["checkpoint"], root_checkpoint)
+        # Existing attempts are validated, replayed or joined by the runner
+        # itself; nothing in the attempt or holdout directory is rewritten
+        # before the runner confirms the existing job is usable.
+        receipt = jobs.run(command, attempt, supervised=True)
+        if receipt.returncode or receipt.timed_out:
+            raise RuntimeError("Final held-out evaluation failed")
+        if legacy:
+            score_path = holdout / "test.json"
+            if not score_path.is_file() and (attempt / "test.json").is_file():
+                score_path = attempt / "test.json"
         else:
-            receipt = jobs.run(command, attempt, supervised=True)
-            if receipt.returncode or receipt.timed_out:
-                raise RuntimeError("Final held-out evaluation failed")
             score_path = attempt / "test.json"
-            if legacy and not score_path.is_file():
-                score_path = holdout / "test.json"
+        score = self._read_holdout_score(score_path)
+        if score is None:
+            self._mark_holdout_score_failure(attempt, score_path)
+            if not score_path.is_file():
+                raise RuntimeError("Final held-out evaluation failed: missing test.json")
+            raise RuntimeError("Final held-out evaluation failed: invalid test.json")
+        return score
+
+    @staticmethod
+    def _read_holdout_score(score_path: Path) -> dict | None:
         if not score_path.is_file():
-            raise RuntimeError("Final held-out evaluation failed: missing test.json")
-        return json.loads(score_path.read_text(encoding="utf-8"))
+            return None
+        try:
+            score = json.loads(score_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(score, dict) or not score:
+            return None
+        numeric = 0
+        for value in score.values():
+            if isinstance(value, bool):
+                return None
+            if isinstance(value, (int, float)):
+                if not math.isfinite(value):
+                    return None
+                numeric += 1
+        return score if numeric else None
+
+    @classmethod
+    def _mark_holdout_score_failure(cls, attempt: Path, score_path: Path) -> None:
+        (attempt / cls._HOLDOUT_SCORE_FAILURE).write_text(
+            json.dumps({"reason": "invalid_score", "score_path": str(score_path)}),
+            encoding="utf-8",
+        )
 
     @staticmethod
     def _receipt_matches_command(receipt: dict, command) -> bool:
@@ -329,9 +359,10 @@ class ResearchOrchestrator:
         """Pick the job directory for the next holdout attempt.
 
         The first attempt keeps ``holdout/job``. A terminal failed/timed-out
-        receipt is retained for audit and the next attempt uses ``job-1``,
-        ``job-2``, ...; absent, running or successful receipts reuse their
-        directory so resume rejoins or replays the existing attempt.
+        receipt, or a successful process whose score was invalid, is retained
+        for audit and the next attempt uses ``job-1``, ``job-2``, ...; absent,
+        running or reusable successful receipts reuse their directory so resume
+        rejoins or replays the existing attempt.
         """
         attempts = []
         if (holdout / "job").is_dir():
@@ -344,13 +375,17 @@ class ResearchOrchestrator:
             return holdout / "job"
         index, latest = max(attempts)
         receipt_path = latest / "receipt.json"
-        if not receipt_path.is_file():
+        if (latest / ResearchOrchestrator._HOLDOUT_SCORE_FAILURE).exists():
+            failed = True
+        elif not receipt_path.is_file():
             return latest
-        try:
-            receipt = _read_receipt(receipt_path)
-        except (OSError, ValueError):
-            return latest
-        if not isinstance(receipt, dict) or receipt.get("status") not in {"failed", "timed_out"}:
+        else:
+            try:
+                receipt = _read_receipt(receipt_path)
+            except (OSError, ValueError):
+                return latest
+            failed = isinstance(receipt, dict) and receipt.get("status") in {"failed", "timed_out"}
+        if not failed:
             return latest
         index += 1
         while (holdout / f"job-{index}").exists():
