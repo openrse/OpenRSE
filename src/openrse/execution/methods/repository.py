@@ -12,7 +12,7 @@ from openrse.execution.interfaces import execution_plan_context
 from openrse.methods import MethodServices
 from openrse.proposal.methods import planning_requirements
 from openrse.runtime.research_context import execution_context
-from openrse.runtime.workspace import source_digest, file_digest
+from openrse.runtime.workspace import SOURCE_SUFFIXES, source_digest, file_digest
 from openrse.execution.methods.common import agent_limits, task_context
 
 
@@ -35,7 +35,7 @@ class AnalyzeRepositoryMethod:
                 raise ValueError("Selected probe source is not a matching measured implementation")
             files = sorted(p.relative_to(request.workspace).as_posix()
                            for p in request.workspace.rglob("*")
-                           if p.is_file() and p.suffix in {".py", ".json", ".yaml"}
+                           if p.is_file() and p.suffix in SOURCE_SUFFIXES
                            and "__pycache__" not in p.parts)
             if not files:
                 raise ValueError("Selected probe has no source evidence")
