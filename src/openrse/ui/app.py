@@ -433,6 +433,14 @@ class Workbench:
             return {"run": directory.name}
 
 
+def valid_local_request(headers, port):
+    host = headers.get("Host", "")
+    origin = headers.get("Origin")
+    # Bind API access to this loopback origin; reject DNS rebinding hosts.
+    return host in {f"127.0.0.1:{port}", f"localhost:{port}"} and (
+        not origin or urlsplit(origin).netloc == host)
+
+
 def make_server(root, port=8517):
     workbench = Workbench(root)
     root = workbench.root
@@ -454,6 +462,9 @@ def make_server(root, port=8517):
             url = urlsplit(self.path)
             q = {k: v[-1] for k, v in parse_qs(url.query).items()}
             try:
+                if url.path.startswith("/api/") and not valid_local_request(self.headers, self.server.server_port):
+                    self.reply({"error": "请从本机工作台发起操作"}, 403)
+                    return
                 if url.path == "/":
                     self.reply(page_path.read_text(encoding="utf-8"), html=True)
                 elif url.path == "/health":
@@ -481,11 +492,7 @@ def make_server(root, port=8517):
 
         def do_POST(self):
             try:
-                origin = self.headers.get("Origin")
-                host = self.headers.get("Host", "")
-                # Bind writes to this loopback origin; reject DNS rebinding hosts.
-                if host not in {f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"} or (
-                        origin and urlsplit(origin).netloc != host):
+                if not valid_local_request(self.headers, self.server.server_port):
                     self.reply({"error": "请从本机工作台发起操作"}, 403)
                     return
                 size = int(self.headers.get("Content-Length", "0"))
