@@ -12,6 +12,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
+import yaml
+
 from openrse.methods import build_registry
 from openrse.config import check_model, load_config, save_config
 from openrse.contracts import AppConfig
@@ -34,8 +36,17 @@ TEXT_TYPES = {".json", ".yaml", ".yml", ".md", ".log", ".txt", ".diff", ".patch"
 RUN_SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\Z")
 
 
+def metadata(value):
+    """A pending value may be null. Reject malformed objects at the UI boundary."""
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError("Invalid run metadata")
+    return value
+
+
 def json_file(path):
-    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    return metadata(json.loads(path.read_text(encoding="utf-8"))) if path.is_file() else {}
 
 
 def run_path(root, name):
@@ -70,13 +81,13 @@ def launch_files(directory):
 def summarize(directory, raw=None, *, run_id=None):
     raw = read_run(directory) if raw is None else raw
     state = raw["state"]
-    config = state.get("config", {})
+    config = metadata(state.get("config"))
     if not config:
         requested = launch_files(directory) / "config.requested.yaml"
         if requested.is_file():
             config = load_config(requested).model_dump(mode="json")
-    scenario = config.get("scenario", {})
-    summary = state.get("summary", {})
+    scenario = metadata(config.get("scenario"))
+    summary = metadata(state.get("summary"))
     status = state.get("status", "queued")
     if summary.get("stop_reason") == "cancelled":
         status = "stopped"
@@ -90,15 +101,16 @@ def summarize(directory, raw=None, *, run_id=None):
             status = "interrupted"
     if not summary and launch and status in {"queued", "running"} and not process_alive(launch.get("pid")):
         status = "interrupted"
-    baseline = state.get("result:baseline", {})
+    baseline = metadata(state.get("result:baseline"))
+    champion = metadata(state.get("champion"))
     metric = scenario.get("metric", "score")
     return {"id": run_id or directory.name, "task": scenario.get("task_id", "初始化中"),
         "goal": scenario.get("goal") or scenario.get("task_id", ""), "adapter": scenario.get("adapter"),
         "status": status, "metric": metric, "direction": scenario.get("direction", "max"),
-        "protocol": scenario.get("protocol_id"), "model": config.get("model", {}).get("model_name") or "fake",
-        "mode": state.get("run_mode", "research"), "planned_rounds": config.get("budget", {}).get("max_rounds", 0),
-        "baseline": baseline.get("metrics", {}).get(metric),
-        "champion": state.get("champion", {}).get("metrics", {}).get(metric),
+        "protocol": scenario.get("protocol_id"), "model": metadata(config.get("model")).get("model_name") or "fake",
+        "mode": state.get("run_mode", "research"), "planned_rounds": metadata(config.get("budget")).get("max_rounds", 0),
+        "baseline": metadata(baseline.get("metrics")).get(metric),
+        "champion": metadata(champion.get("metrics")).get(metric),
         "budget": state.get("budget", {}), "summary": summary,
         "updated_at": raw.get("events", [])[-1]["timestamp"] if raw.get("events") else directory.stat().st_mtime}
 
@@ -149,7 +161,7 @@ def list_runs(root):
             if (path / "state.sqlite").is_file() or (launch_files(path) / "config.requested.yaml").is_file():
                 children.clear()
                 results.append(summarize(path, run_id=path.relative_to(runs_root).as_posix()))
-        except (ValueError, OSError, sqlite3.Error):
+        except (ValueError, OSError, sqlite3.Error, yaml.YAMLError, KeyError, TypeError):
             continue
     return sorted(results, key=lambda item: item["updated_at"], reverse=True)
 
@@ -173,11 +185,13 @@ def workflow(root, name, number=None, node="resolve_scope"):
     if node not in NODES:
         raise ValueError("未知步骤")
     raw = read_run(directory)
-    state, events = raw["state"], raw.get("events", [])
+    # Pending entries may be explicitly null during recovery.
+    state = {k: v for k, v in raw["state"].items() if v is not None}
+    events = raw.get("events", [])
     # Proposal steps persist to SQLite before plan.json creates a round folder.
     round_numbers = {int(p.name) for p in (directory / "rounds").glob("[0-9][0-9][0-9]") if p.is_dir()}
     for event in events:
-        identifier = event.get("details", {}).get("round_id", "")
+        identifier = metadata(event.get("details")).get("round_id", "")
         if isinstance(identifier, str) and re.fullmatch(r"[0-9]{3}", identifier):
             round_numbers.add(int(identifier))
     rounds = sorted(round_numbers)
@@ -204,11 +218,11 @@ def workflow(root, name, number=None, node="resolve_scope"):
     for key in ("implement_and_check", "run_training", "evaluate", "analyze_result"):
         scopes[key] = attempt_scope
     selected = {key: state.get(f"step:{scopes[key]}:{key}", {}) for key in NODES}
-    selected_events = [e for e in events if e["kind"] == "step" and e["details"].get("round_id") == round_id]
+    selected_events = [e for e in events if e["kind"] == "step" and metadata(e["details"]).get("round_id") == round_id]
     statuses = {key: value.get("status", "pending") for key, value in selected.items()}
     for event in selected_events:
         details = event["details"]
-        if details.get("details", {}).get("scope_id", round_id) == scopes.get(details["step"]):
+        if metadata(details.get("details")).get("scope_id", round_id) == scopes.get(details["step"]):
             statuses[details["step"]] = details["status"]
     outputs = {key: value.get("output") for key, value in selected.items()}
     training_commits = [{"training_complete": True, "log": value["log"],
@@ -221,9 +235,9 @@ def workflow(root, name, number=None, node="resolve_scope"):
     result = final_result or json_file(folder / "result.json")
     previous = outputs.get("select_proposal") or {}
     proposals = (outputs.get("generate_proposals") or {}).get("proposals", [])
-    chosen = next((p for p in proposals if p["proposal_id"] == previous.get("proposal_id")), None)
+    chosen = next((p for p in (proposals or []) if p["proposal_id"] == previous.get("proposal_id")), None)
     inputs = {
-        "resolve_scope": {"scenario": state.get("config", {}).get("scenario"), "round_id": round_id},
+        "resolve_scope": {"scenario": metadata(state.get("config")).get("scenario"), "round_id": round_id},
         "retrieve_knowledge": {"scope": outputs["resolve_scope"], "champion": context.get("champion"), "memories": context.get("memories", [])},
         "generate_proposals": {"scope": outputs["resolve_scope"], "knowledge": outputs["retrieve_knowledge"],
                                "previous_trial": context.get("previous_trial")},
@@ -487,7 +501,7 @@ def make_server(root, port=8517):
                     self.reply({"error": "未知页面"}, 404)
             except sqlite3.Error:
                 self.reply({"error": "无法读取这次研究的状态数据库"}, 503)
-            except (ValueError, KeyError, OSError) as exc:
+            except (ValueError, KeyError, OSError, yaml.YAMLError) as exc:
                 self.reply({"error": str(exc)}, 400)
 
         def do_POST(self):

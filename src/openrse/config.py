@@ -1,6 +1,7 @@
 from pathlib import Path
 import os
 import sys
+import tempfile
 import yaml
 from openrse.contracts import AppConfig
 from openrse.contracts import validate_protocol_id
@@ -140,7 +141,14 @@ def preview_definition(config: AppConfig):
 
 def save_config(config: AppConfig, path: Path) -> None:
     # ModelConfig only contains environment variable NAMES, never resolved credentials.
-    path.write_text(yaml.safe_dump(config.model_dump(mode="json"), allow_unicode=True), encoding="utf-8")
+    content = yaml.safe_dump(config.model_dump(mode="json"), allow_unicode=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
+        temp = Path(handle.name)
+    try:
+        temp.write_text(content, encoding="utf-8")
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 def archived_config(raw: dict, *, base: Path | None = None) -> AppConfig:

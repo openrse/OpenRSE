@@ -133,7 +133,7 @@ def interrupted_measurement(store, state, config, execution, rid, exp):
 
 
 def restore_controller_after_postprocess(orchestrator, store):
-    """Archive the old export exactly once before normal resume runs remaining rounds."""
+    """Archive the old export before resuming research or refreshing the final summary."""
     pending = store.get("postprocess_continuation")
     if store.get("status") != "postprocess_ready" or pending is None:
         return
@@ -158,7 +158,9 @@ def restore_controller_after_postprocess(orchestrator, store):
     with store.connection:
         store._set("archived_summaries", prior_archives)
         store._set("summary", None)
-        store._set("export_reason", None)
+        # A finished study needs only a new export, not another research loop.
+        reason = pending["summary"]["stop_reason"]
+        store._set("export_reason", reason if reason == "max_rounds" else None)
         store._set("status", "running")
         store._event("postprocess_continuation", pending)
 
@@ -353,21 +355,22 @@ def postprocess(config, directory, *, registry=None):
             r for r in results
             if r["status"] == "completed" and r.get("experiment") in failed_experiments
         ]
-        if (
-            previous.get("stop_reason") == "evolution_failed"
-            and store.get("status") == "partial"
-            and (
-                (any(r["status"] == "completed" for r in results)
-                 and any(not store.get(f"round:{i:03d}:complete") for i in range(1, config.budget.max_rounds + 1)))
-                or bool(recovered_failed)
-            )
-        ):
-            archived = (
-                directory
-                / "postprocess"
-                / "exports"
-                / f"before-round-{max(int(r['experiment'].split('-')[1]) for r in (recovered_failed or results)):03d}"
-            )
+        rounds_complete = all(store.get(f"round:{i:03d}:complete") for i in range(1, config.budget.max_rounds + 1))
+        continue_research = previous.get("stop_reason") == "evolution_failed" and (
+            bool(recovered_failed) or (not rounds_complete and any(r["status"] == "completed" for r in results))
+        )
+        refresh_export = (
+            previous.get("stop_reason") == "max_rounds" and rounds_complete
+            and previous.get("all_candidates_evaluated")
+            and any("analyze_result" in r.get("steps", {}) for r in results)
+            and not any(a["summary"]["stop_reason"] == "max_rounds" for a in state.get("archived_summaries", []))
+        )
+        if store.get("status") == "partial" and (continue_research or refresh_export):
+            archive_name = "before-analysis-refresh"
+            if continue_research:
+                last = max(int(r["experiment"].split("-")[1]) for r in (recovered_failed or results))
+                archive_name = f"before-round-{last:03d}"
+            archived = directory / "postprocess" / "exports" / archive_name
             with store.connection:
                 store._set("postprocess_continuation", {"prior_export": str(archived), "summary": previous})
                 store._set("status", "postprocess_ready")
