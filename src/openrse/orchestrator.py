@@ -549,7 +549,11 @@ class ResearchOrchestrator:
                   "evaluated": sum(evaluated(result) for result in candidates)}
         baseline = state["result:baseline"]["metrics"][metric]
         delta = champion.metrics[metric] - baseline
-        partial = reason in {"evolution_failed", "framework_error"} or any(r.get("analysis_status") == "failed" and not state.get("postprocess:"+r["experiment_id"]) for r in results)
+        # Probes are screening subexperiments rather than exported candidates; postprocessing
+        # does not settle them, so their failed interpretation must not hold the run in partial.
+        partial = reason in {"evolution_failed", "framework_error"} or any(
+            r.get("analysis_status") == "failed" and r.get("kind") != "probe"
+            and not state.get("postprocess:" + r["experiment_id"]) for r in results)
         if self.config.scenario.source_mode == "source":
             partial = partial or counts["evaluated"] < counts["planned"] or any(
                 r.get("disposition") == "measured" and r.get("analysis_status") != "complete"
