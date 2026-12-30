@@ -88,6 +88,8 @@ def prepare_continuation(parent, destination, budget_updates):
                 or winner.metrics != summary["metrics"] or config.scenario.metric not in winner.metrics
                 or set(winner.artifacts.hashes) != set(winner.artifacts.files)):
             raise ValueError("Parent champion, measurement, protocol or final export disagree")
+        if winner.disposition != "measured" or winner.evaluated_code_version != winner.code_version:
+            raise ValueError("Parent champion is not a measured evaluation of its code version")
         adapter = get_adapter(config.scenario.adapter)
         if adapter.inspect(config.scenario).get("ready") is False:
             raise ValueError("Parent task protocol is unavailable")
