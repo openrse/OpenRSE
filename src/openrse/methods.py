@@ -473,9 +473,14 @@ class WorkflowStep(Generic[I, O]):
     def restore_checkpoint(self, request: I, scope_id: str | None) -> None:
         """Recover a committed side effect before looking up the workflow checkpoint."""
 
+    def checkpoint_input_sha256(self, request: I) -> str | None:
+        """Optional semantic input fingerprint stored with this step's checkpoint."""
+        return None
+
     def run(self, request: I, *, scope_id: str | None = None) -> O:
         request = self.input_adapter.validate_python(request, strict=True)
         self.restore_checkpoint(request, scope_id)
+        input_sha256 = self.checkpoint_input_sha256(request)
 
         def invoke():
             token = call_context.set({"scope": scope_id or request.ctx.round_id})
@@ -487,7 +492,7 @@ class WorkflowStep(Generic[I, O]):
                 call_context.reset(token)
 
         raw = step(self.services.store, request.ctx.round_id, self.name, invoke,
-                   method=self.identity, scope_id=scope_id)
+                   method=self.identity, scope_id=scope_id, input_sha256=input_sha256)
         result = self.output_adapter.validate_python(raw)
         self.validate_result(request, result)
         return result

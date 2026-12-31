@@ -81,7 +81,7 @@ class SelectionStatisticsUpdater:
                 group["measured"] += 1
                 group["total_gain"] += item["gain"]
         self.services.store.set("action_statistics",groups)
-        return publish(request, "selection_statistics", {"observations":rows,"groups":groups})
+        return publish(request, "selection_statistics", {"observations":rows,"groups":groups}, store=self.services.store)
 
 
 class ResearchToolsUpdater:
@@ -112,7 +112,7 @@ class ResearchToolsUpdater:
             rule.update(format_version=2, rules=list(rules.values()),
                         changed=any(key.startswith(request.result.experiment_id + "-") for key in rules),
                         scope="Versioned research rules; no arbitrary tool or harness code generation")
-        return publish(request, "research_tools", rule)
+        return publish(request, "research_tools", rule, store=self.services.store)
 
 
 class ResearchModelUpdater:
@@ -144,14 +144,15 @@ class ResearchModelUpdater:
         report = {"train":len(train), "held_out":len(holdout), "promoted":False,
                   "reason": "Independent training observations and current-run holdout are required"}
         observation_path = request.ctx.run_dir / "policies" / request.result.experiment_id / "observations.json"
-        write_json(observation_path, list(unique.values()))
+        self.services.store.stage_artifact(observation_path, list(unique.values()))
         files["observations"] = observation_path
         # Stable handoff path; versioned capability artifacts above remain immutable.
-        write_json(request.ctx.run_dir / "policies" / "observations.json", list(unique.values()))
+        handoff_path = request.ctx.run_dir / "policies" / "observations.json"
+        self.services.store.stage_artifact(handoff_path, list(unique.values()))
         if not previous and valid:
             bootstrap_path = request.ctx.run_dir / "policies" / request.result.experiment_id / "bootstrap.json"
-            write_json(bootstrap_path, fit(valid, row["protocol"]))
-            bootstrap = read_checkpoint(bootstrap_path, row["protocol"])
+            self.services.store.stage_artifact(bootstrap_path, fit(valid, row["protocol"]))
+            bootstrap = read_checkpoint(self.services.store.resolve_artifact_path(bootstrap_path), row["protocol"])
             files["bootstrap_checkpoint"] = bootstrap_path
             report.update(bootstrap_available=True, bootstrap_training_count=bootstrap["training_count"],
                           bootstrap_activated=True, mode="online_exploration",
@@ -168,13 +169,13 @@ class ResearchModelUpdater:
             report.update(candidate_loss=loss(candidate), incumbent_loss=loss(incumbent))
             if report["candidate_loss"] < report["incumbent_loss"]:
                 checkpoint = request.ctx.run_dir / "policies" / request.result.experiment_id / "model.json"
-                write_json(checkpoint,candidate)
+                self.services.store.stage_artifact(checkpoint, candidate)
                 files["checkpoint"] = checkpoint
                 report["promoted"] = True
                 report["reason"] = "Candidate lowered independent held-out error"
             else:
                 report["reason"] = "Candidate did not lower independent held-out error"
-        return publish(request, "research_model", report, files)
+        return publish(request, "research_model", report, files, store=self.services.store)
 
 
 def observation(store, request):
@@ -200,9 +201,12 @@ def observation(store, request):
     return record
 
 
-def publish(request, target, content, files=None):
+def publish(request, target, content, files=None, *, store=None):
     path = request.ctx.run_dir / "policies" / request.result.experiment_id / (target+".json")
-    write_json(path,content)
+    if store is not None:
+        store.stage_artifact(path, content)
+    else:
+        write_json(path, content)
     return UpdateReceipt(after_version=request.ctx.memory_version, updates=[CapabilityUpdate(
         target=target, version=request.result.experiment_id, artifacts={**(files or {}),"report":path})])
 

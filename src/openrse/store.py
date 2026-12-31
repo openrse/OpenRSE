@@ -4,17 +4,145 @@ from __future__ import annotations
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
+import hashlib
 import json
 import math
 import os
+import shutil
 import sqlite3
 import tempfile
 import time
+import uuid
 from openrse.contracts import MemoryRecord, validate_protocol_id
 
 
 def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, allow_nan=False, sort_keys=True)
+
+
+class MemoryUpdateConflict(ValueError):
+    """An existing update_id was submitted with different effective memory records."""
+
+    def __init__(self, update_id: str, message: str):
+        self.update_id = update_id
+        super().__init__(message)
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+class _StagedFiles:
+    """Keep rollback copies of updater files until the DB transaction commits.
+
+    The journal lives beside the staged SQLite copy under the run directory. A
+    successful commit writes the transaction id into the same SQLite transaction
+    as the state rows; recovery keeps the new files iff that marker committed.
+    """
+
+    def __init__(self, run_dir: Path, directory: Path):
+        self.run_dir = Path(run_dir).resolve()
+        self.dir = Path(directory)
+        self.txn_id = uuid.uuid4().hex
+        self.staged: dict[str, Path] = {}
+        self.entries: list[dict[str, Any]] = []
+
+    def _key(self, path: Path) -> str:
+        return Path(path).resolve().relative_to(self.run_dir).as_posix()
+
+    def _target(self, key: str) -> Path:
+        value = Path(key)
+        target = self.run_dir / value
+        if (value.is_absolute() or len(value.parts) < 2 or '..' in value.parts
+                or value.parts[0].startswith('.') or target.resolve() != target
+                or value.suffix != '.json'):
+            raise ValueError("Invalid publication artifact path")
+        return target
+
+    def write_json(self, path: Path, value: Any) -> None:
+        from openrse.workflow import json_data
+
+        key = self._key(Path(path))
+        staged = self.dir / "staged" / hashlib.sha256(key.encode()).hexdigest()
+        staged.parent.mkdir(parents=True, exist_ok=True)
+        text = json.dumps(json_data(value), ensure_ascii=False, indent=2, allow_nan=False)
+        staged.write_text(text, encoding="utf-8")
+        self.staged[key] = staged
+
+    def resolve(self, path: Path) -> Path:
+        # Inherited read-only artifacts need not belong to this run.
+        if not Path(path).resolve().is_relative_to(self.run_dir):
+            return Path(path)
+        return self.staged.get(self._key(Path(path)), Path(path))
+
+    def prepare(self) -> None:
+        new_dir, old_dir = self.dir / "new", self.dir / "old"
+        new_dir.mkdir(parents=True, exist_ok=True)
+        old_dir.mkdir(parents=True, exist_ok=True)
+        entries = []
+        for index, (key, staged) in enumerate(sorted(self.staged.items())):
+            target = self._target(key)
+            new_copy = new_dir / str(index)
+            shutil.copyfile(staged, new_copy)
+            existed = target.is_file()
+            old_copy = old_dir / str(index)
+            old_hash = None
+            if existed:
+                shutil.copyfile(target, old_copy)
+                old_hash = _file_sha256(target)
+            entries.append({
+                "target": key,
+                "existed": existed,
+                "old": f"old/{index}" if existed else None,
+                "old_sha256": old_hash,
+                "new": f"new/{index}",
+                "new_sha256": _file_sha256(new_copy),
+            })
+        self.entries = entries
+        journal = self.dir / "journal.json"
+        temporary = self.dir / "journal.tmp"
+        temporary.write_text(_json({"txn_id": self.txn_id, "entries": entries}), encoding="utf-8")
+        os.replace(temporary, journal)
+
+    def apply(self) -> None:
+        for entry in self.entries:
+            target = self._target(entry["target"])
+            target.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(self.dir / entry["new"], target)
+
+    def recover(self, committed: bool) -> None:
+        # Validate the entire journal before modifying any live file. Only restore
+        # a snapshot over the exact version this transaction put in its place.
+        operations = []
+        for index, entry in enumerate(self.entries):
+            target = self._target(entry["target"])
+            if type(entry["existed"]) is not bool:
+                raise ValueError("Invalid staged publication entry")
+            current = _file_sha256(target) if target.is_file() else None
+            previous = entry["old_sha256"] if entry["existed"] else None
+            following = entry["new_sha256"]
+            wanted = following if committed else previous
+            if current == wanted:
+                continue
+            if current not in (previous, following):
+                raise ValueError(f"Publication artifact changed during recovery: {target}")
+            source = None
+            if wanted is not None:
+                source = self.dir / ("new" if committed else "old") / str(index)
+                if (source.resolve() != source or not source.is_file()
+                        or _file_sha256(source) != wanted):
+                    raise ValueError(f"Missing or inconsistent staged artifact: {target}")
+            operations.append((source, target))
+        for source, target in operations:
+            if source is None:
+                target.unlink(missing_ok=True)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(source, target)
 
 
 class RunStore:
@@ -62,6 +190,15 @@ class RunStore:
                 self.path.as_uri() + "?mode=ro", uri=True, timeout=5
             )
         self.connection.row_factory = sqlite3.Row
+        self._active_stage: _StagedFiles | None = None
+        if create and (self.get("_publication_txn") is not None
+                       or any(self.run_dir.glob(".update-*/journal.json"))):
+            try:
+                with self.locked():
+                    self._recover_staged_updates()
+            except BaseException:
+                self.close()
+                raise
 
     def close(self) -> None:
         self.connection.close()
@@ -155,30 +292,62 @@ class RunStore:
             for row in rows
         ]
 
+    def _effective_memory_records(self, update_id: str) -> list[dict[str, Any]]:
+        rows = self.connection.execute(
+            "SELECT record FROM memories WHERE update_id=? ORDER BY rowid", (update_id,)
+        ).fetchall()
+        return [json.loads(row["record"]) for row in rows]
+
+    @staticmethod
+    def _normalize_memory_records(update_id: str, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        normalized = []
+        for index, record in enumerate(records):
+            memory_id = record.get("memory_id") or f"{update_id}:{index}"
+            normalized.append(dict(record, memory_id=memory_id))
+        return normalized
+
+    @staticmethod
+    def _same_memory_records(existing: list[dict[str, Any]], requested: list[dict[str, Any]]) -> bool:
+        if len(existing) != len(requested):
+            return False
+        return sorted(existing, key=lambda row: str(row.get("memory_id"))) == sorted(
+            requested, key=lambda row: str(row.get("memory_id"))
+        )
+
     def apply_memory(self, update_id: str, records: list[dict[str, Any]]) -> bool:
         """Apply an evolution update once, atomically with its version and records.
 
-        Reapplying the same update is a no-op. A conflicting memory ID in a new
+        Reapplying the same update_id with identical effective records is a no-op.
+        The same update_id with different records raises MemoryUpdateConflict and
+        leaves the effective memory untouched. A conflicting memory ID in a new
         update is an error; the entire new update is rolled back.
         """
         self._writeable()
         if not update_id:
             raise ValueError("update_id must not be empty")
+        normalized = self._normalize_memory_records(update_id, records)
         with self.connection:
-            if self.connection.execute(
-                "SELECT 1 FROM memory_updates WHERE update_id=?", (update_id,)
-            ).fetchone():
+            existing = self.connection.execute(
+                "SELECT version FROM memory_updates WHERE update_id=?", (update_id,)
+            ).fetchone()
+            if existing:
+                effective = self._effective_memory_records(update_id)
+                if not self._same_memory_records(effective, normalized):
+                    raise MemoryUpdateConflict(
+                        update_id,
+                        f"update_id conflict for {update_id!r}: requested records differ from "
+                        f"effective memory applied at version {existing['version']}; "
+                        "keeping the original memory and publication",
+                    )
                 return False
             version = self.get("memory_version", 0) + 1
             self.connection.execute(
                 "INSERT INTO memory_updates(update_id,version) VALUES (?,?)", (update_id, version)
             )
-            for index, record in enumerate(records):
-                memory_id = record.get("memory_id") or f"{update_id}:{index}"
-                stored = dict(record, memory_id=memory_id)
+            for stored in normalized:
                 self.connection.execute(
                     "INSERT INTO memories(memory_id,update_id,record) VALUES (?,?,?)",
-                    (memory_id, update_id, _json(stored)),
+                    (stored["memory_id"], update_id, _json(stored)),
                 )
             self._set("memory_version", version)
             self._event("memory_updated", {"update_id": update_id, "version": version,
@@ -231,36 +400,127 @@ class RunStore:
                  for row in self.connection.execute("SELECT key,value FROM state ORDER BY key")}
         return {"state": state, "events": self.events(), "memories": self.memories()}
 
+    def stage_artifact(self, path: Path, value: Any) -> None:
+        """Write a capability artifact now, or into the active staged publication."""
+        if self._active_stage is None:
+            from openrse.workflow import write_json
+
+            write_json(Path(path), value)
+        else:
+            self._active_stage.write_json(Path(path), value)
+
+    def resolve_artifact_path(self, path: Path) -> Path:
+        """Resolve a staged artifact path for validation and digesting."""
+        if self._active_stage is None:
+            return Path(path)
+        return self._active_stage.resolve(Path(path))
+
+    def _recover_staged_updates(self) -> None:
+        marker = self.get("_publication_txn")
+        for directory in sorted(self.run_dir.glob(".update-*")):
+            journal_path = directory / "journal.json"
+            if not journal_path.is_file():
+                continue
+            if directory.is_symlink() or journal_path.is_symlink():
+                raise ValueError("Invalid publication journal path")
+            journal = json.loads(journal_path.read_text(encoding="utf-8"))
+            txn_id, entries = journal["txn_id"], journal["entries"]
+            if not isinstance(txn_id, str) or not txn_id or not isinstance(entries, list):
+                raise ValueError("Invalid publication journal")
+            staging = _StagedFiles(self.run_dir, directory)
+            staging.entries = entries
+            staging.recover(committed=marker == txn_id)
+            shutil.rmtree(directory)
+        if marker is not None:
+            # A committed transaction was recovered or was already cleaned up.
+            with self.connection:
+                self.connection.execute("DELETE FROM state WHERE key=?", ("_publication_txn",))
+
+    def _commit_staged_updates(self, staged: RunStore, before: dict[str, int], txn_id: str) -> None:
+        append_tables = {"events": "timestamp,kind,details",
+                         "memories": "memory_id,update_id,record",
+                         "memory_updates": "update_id,version"}
+        db = staged.connection
+        with self.connection:
+            rows = db.execute("SELECT state.key,state.value FROM state JOIN changed_keys USING(key)")
+            self.connection.executemany(
+                "INSERT INTO state VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                rows)
+            for table, columns in append_tables.items():
+                rows = db.execute(f"SELECT {columns} FROM {table} WHERE rowid>? ORDER BY rowid",
+                                  (before[table],))
+                placeholders = ",".join("?" for _ in columns.split(","))
+                self.connection.executemany(
+                    f"INSERT INTO {table}({columns}) VALUES({placeholders})", rows)
+            self._set("_publication_txn", txn_id)
+
     @contextmanager
     def stage_updates(self):
-        """Publish every updater's state in one commit. Provider billing stays on the live store."""
+        """Publish updater state and artifact files consistently on one commit.
+
+        Artifacts are staged under the run directory, backed up, and only then
+        moved into place before the SQLite transaction records the transaction
+        marker. Conflicts and commit failures restore the previous files; restart
+        recovery completes or rolls back an interrupted boundary.
+        """
         self._writeable()
-        with tempfile.TemporaryDirectory(dir=self.run_dir, prefix=".update-") as directory:
-            with RunStore(Path(directory)) as staged:
-                self.connection.backup(staged.connection)
-                staged.run_dir, staged.path = self.run_dir, self.path
-                db = staged.connection
-                db.executescript("""
-                    CREATE TEMP TABLE changed_keys(key TEXT PRIMARY KEY);
-                    CREATE TEMP TRIGGER track_insert AFTER INSERT ON state
-                    BEGIN INSERT OR IGNORE INTO changed_keys VALUES(NEW.key); END;
-                    CREATE TEMP TRIGGER track_update AFTER UPDATE ON state
-                    BEGIN REPLACE INTO changed_keys VALUES(NEW.key); END;
-                """)
-                append_tables = {"events": "timestamp,kind,details",
-                                 "memories": "memory_id,update_id,record",
-                                 "memory_updates": "update_id,version"}
-                before = {name: db.execute(f"SELECT COALESCE(MAX(rowid),0) FROM {name}").fetchone()[0]
-                          for name in append_tables}
-                yield staged
-                with self.connection:
-                    rows = db.execute("SELECT state.key,state.value FROM state JOIN changed_keys USING(key)")
-                    self.connection.executemany("INSERT INTO state VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", rows)
-                    for table, columns in append_tables.items():
-                        rows = db.execute(f"SELECT {columns} FROM {table} WHERE rowid>? ORDER BY rowid",
-                                          (before[table],))
-                        placeholders = ",".join("?" for _ in columns.split(","))
-                        self.connection.executemany(f"INSERT INTO {table}({columns}) VALUES({placeholders})", rows)
+        directory = Path(tempfile.mkdtemp(dir=self.run_dir, prefix=".update-"))
+        staged = RunStore(directory)
+        staging = _StagedFiles(self.run_dir, directory)
+        keep_journal = False
+        try:
+            self.connection.backup(staged.connection)
+            staged.run_dir, staged.path = self.run_dir, self.path
+            db = staged.connection
+            db.executescript("""
+                CREATE TEMP TABLE changed_keys(key TEXT PRIMARY KEY);
+                CREATE TEMP TRIGGER track_insert AFTER INSERT ON state
+                BEGIN INSERT OR IGNORE INTO changed_keys VALUES(NEW.key); END;
+                CREATE TEMP TRIGGER track_update AFTER UPDATE ON state
+                BEGIN REPLACE INTO changed_keys VALUES(NEW.key); END;
+            """)
+            append_tables = {"events": "timestamp,kind,details",
+                             "memories": "memory_id,update_id,record",
+                             "memory_updates": "update_id,version"}
+            before = {name: db.execute(f"SELECT COALESCE(MAX(rowid),0) FROM {name}").fetchone()[0]
+                      for name in append_tables}
+            from openrse.workflow import _staged_writer
+
+            self._active_stage = staging
+            staged._active_stage = staging
+            writer_token = _staged_writer.set(staging)
+            try:
+                try:
+                    yield staged
+                except MemoryUpdateConflict as exc:
+                    self.add_event("memory_update_conflict", {
+                        "update_id": exc.update_id,
+                        "error": str(exc),
+                    })
+                    raise
+                staging.prepare()
+                keep_journal = True
+                try:
+                    staging.apply()
+                    self._commit_staged_updates(staged, before, staging.txn_id)
+                except BaseException:
+                    # If either the commit status or rollback is uncertain, retain
+                    # the journal and old copies for the next exclusive opener.
+                    staging.recover(committed=self.get("_publication_txn") == staging.txn_id)
+                    keep_journal = False
+                    raise
+                keep_journal = False
+            finally:
+                _staged_writer.reset(writer_token)
+                self._active_stage = None
+                staged._active_stage = None
+        finally:
+            staged.close()
+            if not keep_journal:
+                shutil.rmtree(directory)
+                if self.get("_publication_txn") == staging.txn_id:
+                    with self.connection:
+                        self.connection.execute("DELETE FROM state WHERE key=?", ("_publication_txn",))
 
     @contextmanager
     def locked(self) -> Iterator[RunStore]:
