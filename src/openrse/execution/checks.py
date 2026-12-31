@@ -218,8 +218,9 @@ def _observer_logs(services, request, root):
     """Freeze explicit log snapshots; their location never depends on artifact layout."""
     import os
     from openrse.runtime.research_context import _log_snapshot
+    from openrse.runtime.llm import provider_secrets
     model = services.config.model
-    secrets = tuple(os.environ.get(name, "") for name in (model.api_key_env, model.api_base_env))
+    secrets = provider_secrets(model)
     logs = {}
     for label, source in (("candidate", request.workspace), ("parent", request.ctx.champion.artifacts.workspace)):
         logs[label] = {}
@@ -485,6 +486,12 @@ def _verify_research(services, request, kind):
             _shared(root, program.shared_files)
             inputs = hashlib.sha256(json.dumps(packets[named.name], sort_keys=True).encode()).hexdigest()
             write_json(root / named.name / "program.json", {"inputs_sha256": inputs, "program": program.model_dump(mode="json")})
+    from openrse.runtime.llm import provider_secrets, redact
+    check_secrets = provider_secrets(services.config.model)
+
+    def bounded_safe(text: str, limit: int) -> str:
+        return redact(text, check_secrets)[:limit]
+
     for observation in observations:
         directory, packet = root / observation.name, packets[observation.name]
         inputs = hashlib.sha256(json.dumps(packet, sort_keys=True).encode()).hexdigest()
@@ -523,13 +530,16 @@ def _verify_research(services, request, kind):
                 write_json(attempt_dir / "records.json", records)
                 errors = [record["summary"] for record in records if record.get("status") == "error"]
                 if errors:
-                    raise ResearchCheckFailure("Checker reported an execution error: " + "; ".join(errors)[:4000])
+                    raise ResearchCheckFailure("Checker reported an execution error: "
+                                               + bounded_safe("; ".join(errors), 4000))
             except (ValueError, subprocess.TimeoutExpired) as exc:
-                diagnostic = safe_diagnostic(services, {"message": "Checker execution failed", "reason": str(exc)[:5000]})
+                diagnostic = safe_diagnostic(services, {"message": "Checker execution failed",
+                    "reason": bounded_safe(str(exc), 5000)})
                 write_json(attempt_dir / "failure.json", diagnostic)
                 if repair_number >= 2:
                     feedback.append(_unresolved(root, observation, kind,
-                        "Research checker failed after two script repairs; candidate was not retrained: " + str(exc)[:1000]))
+                        "Research checker failed after two script repairs; candidate was not retrained: "
+                        + bounded_safe(str(exc), 1000)))
                     records = None
                     break
             else:

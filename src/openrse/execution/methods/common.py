@@ -1,9 +1,8 @@
 """Execution common method implementations."""
 from pathlib import Path
-import os
 from openrse.execution.interfaces import FrameworkFailure
 from openrse.execution.interfaces import CandidateFailure
-from openrse.runtime.llm import redact
+from openrse.runtime.llm import provider_secrets, redact
 
 
 def task_context(services, scenario):
@@ -31,9 +30,7 @@ def check_job(services, scenario, stage, result):
 
 
 def safe_diagnostic(services, diagnostic):
-    model = services.config.model
-    secrets = tuple(os.environ.get(name, "") for name in (model.api_key_env, model.api_base_env))
-    return redact(diagnostic, secrets)
+    return redact(diagnostic, provider_secrets(services.config.model))
 
 
 def command_failure(failure, stage, outcome):

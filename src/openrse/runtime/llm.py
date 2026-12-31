@@ -11,6 +11,7 @@ import re
 import time
 from openrse.contracts import ModelConfig
 from openrse.runtime.budget import begin_provider, end_provider
+from openrse.runtime.credentials import FIXED_CREDENTIAL_ENV_NAMES
 
 
 class ApiRequestError(RuntimeError):
@@ -111,18 +112,38 @@ def provider_kwargs(config: ModelConfig) -> dict[str, Any]:
     return kwargs
 
 
+def secret_values(*names: str) -> tuple[str, ...]:
+    """Collect nonempty secret values for the given environment variable names."""
+    values = (os.environ.get(name) for name in names if name)
+    return tuple(dict.fromkeys(value for value in values if value))
+
+
+def provider_secrets(config: ModelConfig) -> tuple[str, ...]:
+    """Configured provider values plus fixed stored credentials, for removal and redaction."""
+    names = (config.api_key_env, config.api_base_env, *FIXED_CREDENTIAL_ENV_NAMES)
+    return secret_values(*names)
+
+
+def _redact_text(value: str, secrets: tuple[str, ...] = ()) -> str:
+    # Longest first so one secret cannot mask part of a longer configured value.
+    for secret in sorted({s for s in secrets if s}, key=len, reverse=True):
+        value = value.replace(secret, "[REDACTED]")
+        encoded = quote(secret, safe="")
+        if encoded != secret:
+            value = value.replace(encoded, "[REDACTED]")
+    return value
+
+
 def redact(value: Any, secrets: tuple[str, ...] = ()) -> Any:
     """Remove provider config secrets and their literal values from saved trajectories."""
     if isinstance(value, dict):
-        return {k: redact(v, secrets) for k, v in value.items()
+        return {(_redact_text(k, secrets) if isinstance(k, str) else k): redact(v, secrets)
+                for k, v in value.items()
                 if not any(word in str(k).lower() for word in ("api_key", "api_base", "authorization", "password"))}
     if isinstance(value, (list, tuple)):
         return [redact(v, secrets) for v in value]
     if isinstance(value, str):
-        for secret in secrets:
-            if secret:
-                value = value.replace(secret, "[REDACTED]")
-        return value
+        return _redact_text(value, secrets)
     return value
 
 
@@ -136,14 +157,15 @@ def schema_feedback(error, secrets=()):
     if not isinstance(error, ValidationError):
         return {"schema_error_type": type(error).__name__, "schema_location": "result"}
     issue = error.errors(include_input=False, include_context=False, include_url=False)[0]
-    location = ".".join(str(part)[:80] for part in issue["loc"])[:240] or "result"
+    # Redact the complete location/message before any length bound.
+    location = redact(".".join(str(part) for part in issue["loc"]), secrets)[:240] or "result"
     feedback = {"schema_error_type": issue["type"][:80], "schema_location": location}
     if issue["type"] in {"observation_contract", "selected_probe_mismatch", "selected_action_mismatch",
                          "selected_probe_observation_mismatch", "execution_contract",
                          "unbound_execution_blocker", "wrong_execution_constraint_value",
                          "unknown_hard_constraint", "missing_blocker_evidence", "ready_with_blocking_evidence",
                          "reusable_method_contract"}:
-        feedback["correction"] = issue["msg"][:1000]
+        feedback["correction"] = redact(issue["msg"], secrets)[:1000]
     return redact(feedback, secrets)
 
 
@@ -183,7 +205,14 @@ class JsonReasoner:
         except ImportError as exc:
             raise ModelConfigurationError("Install OpenRSE's live dependencies with pip install -e '.[agent]'.") from exc
         from openrse.runtime.context import bounded_context
-        payload = bounded_context({k: v for k, v in payload.items() if k != "_handoff"}, task)
+        secrets = tuple(dict.fromkeys((
+            *provider_secrets(self.config),
+            *(str(kwargs[name]) for name in ("api_key", "api_base") if kwargs.get(name)),
+        )))
+        task = redact(task, secrets)
+        # Redact before bounded_context can truncate long fields.
+        payload = redact({k: v for k, v in payload.items() if k != "_handoff"}, secrets)
+        payload = bounded_context(payload, task)
         messages = [
             {"role": "system", "content": "Return only one JSON object matching the supplied schema. "
              "Use observed evidence. Do not invent experiment measurements, commands or artifacts."},
@@ -207,7 +236,6 @@ class JsonReasoner:
                 end_provider(self.ledger, attempt_id, response_cost(litellm, response, self.config.model_name), response_usage(response))
                 return response
             response = retry_transient_provider(request, self.ledger, role=task)
-            secrets = tuple(str(kwargs[name]) for name in ("api_key", "api_base") if kwargs.get(name))
             content = redact(response.choices[0].message.content, secrets)
             try:
                 return response_type.model_validate_json(content)
@@ -245,11 +273,10 @@ class JsonReasoner:
         raise AssertionError("Unreachable")
 
 
-def _safe_text(value: str, key: str) -> str:
+def _safe_text(value: str, key: str, secrets: tuple[str, ...] = ()) -> str:
     # Redact before truncating so a partial credential cannot survive truncation.
-    for secret in (key, quote(key, safe="")):
-        if secret:
-            value = value.replace(secret, "[REDACTED]")
+    all_secrets = tuple(dict.fromkeys((*(secrets or ()), key)))
+    value = redact(value, all_secrets)
     value = re.sub(r"(?i)\bBearer\s+[^\s\"'<>]+", "Bearer [REDACTED]", value)
     value = re.sub(r"\bsk-[A-Za-z0-9_-]+", "[REDACTED]", value)
     # Provider messages may echo URLs containing credentials or query tokens.
@@ -257,7 +284,7 @@ def _safe_text(value: str, key: str) -> str:
     return "".join(c for c in value if c.isprintable() or c in "\n\t")[:1200]
 
 
-def _safe_url(value: str, key: str) -> str | None:
+def _safe_url(value: str, key: str, secrets: tuple[str, ...] = ()) -> str | None:
     try:
         parts = urlsplit(value)
         if parts.scheme not in {"http", "https"} or not parts.hostname:
@@ -268,24 +295,23 @@ def _safe_url(value: str, key: str) -> str | None:
         if parts.port is not None:
             host += f":{parts.port}"
         clean = urlunsplit((parts.scheme, host, parts.path, "", ""))
-        for secret in (key, quote(key, safe="")):
-            if secret:
-                clean = clean.replace(secret, "[REDACTED]")
+        clean = redact(clean, tuple(dict.fromkeys((*(secrets or ()), key))))
         return clean[:500]
     except ValueError:
         return None
 
 
-def _probe_error_details(exc: Exception, kwargs: dict, model: str) -> dict:
+def _probe_error_details(exc: Exception, kwargs: dict, model: str, secrets: tuple[str, ...] = ()) -> dict:
     key = kwargs["api_key"]
+    all_secrets = tuple(dict.fromkeys((*(secrets or ()), key)))
     base = kwargs.get("api_base")
-    details = {"model_name": _safe_text(model, key), "api_base_configured": bool(base),
-               "configured_api_base": _safe_url(base, key) if base else None,
+    details = {"model_name": _safe_text(model, key, all_secrets), "api_base_configured": bool(base),
+               "configured_api_base": _safe_url(base, key, all_secrets) if base else None,
                "protocol": "chat_completions", "provider_error": {}}
     response = getattr(exc, "response", None)
     try:
         request = getattr(response, "request", None) or getattr(exc, "request", None)
-        details["exception_request_url"] = _safe_url(str(request.url), key) if request else None
+        details["exception_request_url"] = _safe_url(str(request.url), key, all_secrets) if request else None
     except (AttributeError, RuntimeError):
         details["exception_request_url"] = None
     # Only select public error fields, never headers, prompts, or full exception text.
@@ -298,7 +324,7 @@ def _probe_error_details(exc: Exception, kwargs: dict, model: str) -> dict:
     if isinstance(body, dict):
         error = body.get("error", body)
         if isinstance(error, dict):
-            details["provider_error"] = {name: _safe_text(error[name], key)
+            details["provider_error"] = {name: _safe_text(error[name], key, all_secrets)
                                          for name in ("message", "code", "type")
                                          if isinstance(error.get(name), str)}
     return details
@@ -309,6 +335,10 @@ def check_api(config: ModelConfig) -> dict:
         raise ValueError("check-api requires a live litellm configuration.")
     import litellm
     kwargs = provider_kwargs(config)
+    secrets = tuple(dict.fromkeys((
+        *provider_secrets(config),
+        *(str(kwargs[name]) for name in ("api_key", "api_base") if kwargs.get(name)),
+    )))
     try:
         response = litellm.completion(
             model=config.model_name,
@@ -317,7 +347,7 @@ def check_api(config: ModelConfig) -> dict:
         )
     except Exception as exc:
         error = classify_api_error(exc)
-        error.diagnostic["probe_details"] = _probe_error_details(exc, kwargs, config.model_name)
+        error.diagnostic["probe_details"] = _probe_error_details(exc, kwargs, config.model_name, secrets)
         raise error from None
     message = response.choices[0].message
     try:

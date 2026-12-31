@@ -19,6 +19,15 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 
+_SAFE_AGENT_ENV_NAMES = frozenset({
+    "PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "SYSTEMDRIVE", "PATHEXT",
+    "HOME", "USERPROFILE", "USER", "LOGNAME", "SHELL", "TERM",
+    "TEMP", "TMP", "TMPDIR", "TZ", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "LC_MESSAGES",
+    "LD_LIBRARY_PATH", "CUDA_PATH", "CUDA_HOME", "CUDA_VISIBLE_DEVICES",
+    "PROCESSOR_ARCHITECTURE", "PROCESSOR_ARCHITEW6432",
+})
+
+
 def resolve_bash() -> str:
     """Windows uses an explicit native Git Bash, never the WSL launcher."""
     configured = os.environ.get("OPENRSE_BASH")
@@ -37,10 +46,30 @@ def resolve_bash() -> str:
     return path
 
 
+def _safe_agent_env(secret_names: tuple[str, ...] = (), extra: dict[str, str] | None = None) -> dict[str, str]:
+    """Allowlisted host environment without configured or fixed credential variables."""
+    from openrse.runtime.credentials import FIXED_CREDENTIAL_ENV_NAMES
+    private_names = {name.upper() for name in (*secret_names, *FIXED_CREDENTIAL_ENV_NAMES) if name}
+    child_env = {name: value for name, value in os.environ.items()
+                 if name.upper() in _SAFE_AGENT_ENV_NAMES}
+    if extra:
+        child_env.update(extra)
+    return {name: value for name, value in child_env.items()
+            if name.upper() not in private_names}
+
+
+def _agent_shell_secrets(secret_names: tuple[str, ...] = ()) -> tuple[str, ...]:
+    from openrse.runtime.llm import secret_values
+    from openrse.runtime.credentials import FIXED_CREDENTIAL_ENV_NAMES
+    return secret_values(*(*secret_names, *FIXED_CREDENTIAL_ENV_NAMES))
+
+
 def check_bash() -> str:
     path = resolve_bash()
+    # A non-login, non-interactive shell must not read profile/rc startup files.
+    command = [path, "--noprofile", "--norc", "-c", "printf openrse-bash-ready"]
     try:
-        outcome = subprocess.run([path, "-lc", "printf openrse-bash-ready"],
+        outcome = subprocess.run(command, env=_safe_agent_env(),
                                  capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.TimeoutExpired):
         raise ValueError("Configured Bash could not complete its startup check.") from None
@@ -136,9 +165,9 @@ class HostEnvironment:
         if not isinstance(action.get("command"), str):
             return {"returncode": -1, "output": "", "exception_info": "A string command is required."}
         bash = resolve_bash()
-        child_env = os.environ | self.config.env
-        for name in self.secret_env_names:
-            child_env.pop(name, None)
+        child_env = _safe_agent_env(self.secret_env_names, self.config.env)
+        from openrse.runtime.llm import redact
+        secrets = _agent_shell_secrets(self.secret_env_names)
         limit = self.config.timeout if timeout is None else min(timeout, self.config.timeout)
         if self.deadline is not None:
             limit = min(limit, self.deadline - time.monotonic())
@@ -147,7 +176,9 @@ class HostEnvironment:
         command_file = None
         try:
             command, receipt = _submission_command(action["command"])
-            argv = [bash, "-lc", command]
+            # Non-login, non-interactive shell: never read host profile/rc startup files.
+            shell = [bash, "--noprofile", "--norc", "-c"]
+            argv = [*shell, command]
             # Git for Windows' bin/bash.exe launcher can silently clip argv near 8 KiB.
             if os.name == "nt" and len(subprocess.list2cmdline(argv).encode("utf-8")) > 4096:
                 if "\0" in command:
@@ -158,7 +189,7 @@ class HostEnvironment:
                 # read -d '' preserves the complete string, including trailing newlines.
                 # Redirect read alone so the agent command still inherits its normal stdin.
                 path = shlex.quote(command_file.as_posix())
-                argv = [bash, "-lc", f"IFS= read -r -d '' __openrse_command < {path} "
+                argv = [*shell, f"IFS= read -r -d '' __openrse_command < {path} "
                         '&& eval -- "$__openrse_command"']
             process = subprocess.Popen(
                 argv, cwd=cwd or self.config.cwd,
@@ -182,6 +213,9 @@ class HostEnvironment:
         finally:
             if command_file is not None:
                 command_file.unlink(missing_ok=True)
+        # Tool observations are redacted before they can be truncated or persisted.
+        result["output"] = redact(result.get("output", ""), secrets)
+        result["exception_info"] = redact(result.get("exception_info", ""), secrets)
         return _check_submission(result, receipt)
 
     def get_template_vars(self, **kwargs) -> dict[str, Any]:
@@ -287,7 +321,7 @@ class IsolatedEnvironment:
         if limit <= 0:
             return {"returncode": -1, "output": "", "exception_info": "Delegated task time budget exhausted."}
         command, receipt = _submission_command(command)
-        result = run_isolated(["/bin/bash", "-lc", command], self.mounts, cwd=cwd or "/workspace",
+        result = run_isolated(["/bin/bash", "--noprofile", "--norc", "-c", command], self.mounts, cwd=cwd or "/workspace",
                               capture_output=True, check=False, gpu=False, image=self.image_id or self.image, timeout=limit)
         self.image_id = result.image_id
         return _check_submission({"returncode": result.returncode, "output": result.stdout + result.stderr,

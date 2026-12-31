@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import time
 from pathlib import Path
 from typing import Any
@@ -15,7 +14,7 @@ from openrse.runtime.submission import submit_result
 from openrse.runtime.llm import is_transient_provider_error, retry_transient_provider
 from openrse.runtime.workspace import source_digest
 from openrse.runtime.environment import HostEnvironment, IsolatedEnvironment
-from openrse.runtime.llm import ModelConfigurationError, provider_kwargs, redact, response_cost, response_usage
+from openrse.runtime.llm import ModelConfigurationError, provider_kwargs, provider_secrets, redact, response_cost, response_usage
 from openrse.runtime.submission import DelegatedBudgetExceeded, SubmissionGate, validate_submission as _validate_submission
 
 
@@ -215,7 +214,7 @@ class MiniAgentRunner:
             validate_mount_tree(request.workspace)
         before = source_snapshot(request.workspace)
         starting_digest = source_digest(request.workspace) if request.isolated else None
-        secrets = tuple(filter(None, (os.environ.get(self.config.api_key_env), os.environ.get(self.config.api_base_env))))
+        secrets = provider_secrets(self.config)
         duration = min(request.timeout_seconds, self.ledger.remaining_seconds())
         started = time.monotonic()
         exploration_deadline = None

@@ -13,6 +13,9 @@ import tempfile
 from urllib.parse import urlsplit
 
 
+FIXED_CREDENTIAL_ENV_NAMES = ("OPENRSE_API_KEY", "OPENRSE_API_BASE")
+
+
 def credentials_path() -> Path:
     explicit = os.environ.get("OPENRSE_CREDENTIALS_FILE")
     if explicit:
@@ -61,7 +64,7 @@ def save_credentials(key: str, api_base: str, bash: str = "") -> dict:
     if bash and not Path(bash).is_file():
         raise ValueError("Git Bash executable does not exist.")
     record = {"version": 1, "protection": "windows-dpapi-current-user",
-              "api_key_env": "OPENRSE_API_KEY", "api_base_env": "OPENRSE_API_BASE",
+              "api_key_env": FIXED_CREDENTIAL_ENV_NAMES[0], "api_base_env": FIXED_CREDENTIAL_ENV_NAMES[1],
               "api_base": api_base.rstrip("/"), "bash": bash,
               "encrypted_key": base64.b64encode(_crypt(key.strip().encode("utf-8"))).decode("ascii")}
     path = credentials_path()
@@ -89,7 +92,7 @@ def load_credentials() -> None:
         if not isinstance(record, dict) or record.get("version") != 1 or record.get("protection") != "windows-dpapi-current-user":
             raise ValueError("unsupported format")
         # Fixed names keep the persistent provider separate from custom per-config variables.
-        if (record.get("api_key_env"), record.get("api_base_env")) != ("OPENRSE_API_KEY", "OPENRSE_API_BASE"):
+        if (record.get("api_key_env"), record.get("api_base_env")) != FIXED_CREDENTIAL_ENV_NAMES:
             raise ValueError("unsupported variable names")
         if any(not isinstance(record.get(name, ""), str) for name in ("encrypted_key", "api_base", "bash")):
             raise ValueError("invalid credentials fields")
