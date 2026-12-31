@@ -1,5 +1,6 @@
 """Train IntSR and export public validation predictions in its task environment."""
 
+import json
 import os
 import shutil
 from pathlib import Path
@@ -8,14 +9,36 @@ import sys
 
 if __package__:
     from ..autorse import worker as runtime
+    from ..autorse.execution_support import _set_arg
     from . import spec
 else:
     # Task interpreters run this file directly without installing the harness.
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from autorse import worker as runtime
+    from autorse.execution_support import _set_arg
 
     sys.path.pop(0)
     spec = runtime.load_task_spec(__file__)
+
+
+# IntSR.parse_model_args options needed to reconstruct the model and its inputs.
+# Keep training controls, augmentation and protocol-owned paths out of predict.py.
+_PREDICTION_PARAMETERS = {
+    "intsr_dim", "qdb_layers", "max_relative_position", "relative_time_buckets",
+    "absolute_time_buckets", "dsf_num_scenarios", "dsf_layers", "prediction_mode",
+    "historical_query_include_item", "candidate_scorer_layers", "separate_task_embedding",
+    "query_backend", "normalize_precomputed_queries",
+}
+
+
+def _prediction_args(args):
+    request = os.environ.get("OPENRSE_EXECUTION")
+    if request:
+        for name, value in json.loads(request)["execution"].get("parameters", {}).items():
+            key = name.removeprefix("--").replace("-", "_")
+            if key in _PREDICTION_PARAMETERS:
+                args = _set_arg(args, "--" + key, value)
+    return args
 
 
 def query_args(data, cfg):
@@ -145,7 +168,7 @@ def evaluate(base, data, out, cfg):
     import numpy as np
 
     if runtime.from_source():
-        args = intsr_validation_argv(data, out, cfg)[1:]
+        args = _prediction_args(intsr_validation_argv(data, out, cfg)[1:])
         args[args.index("--unlabeled") + 1] = str(data / "requests.pkl")
         if (out / "rec.pt").is_file():
             args.extend(["--rec-checkpoint", str(out / "rec.pt")])
