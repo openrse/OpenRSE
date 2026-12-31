@@ -9,7 +9,6 @@ from openrse.methods import MethodRegistry, MethodServices
 from openrse.proposal.interfaces import GenerateInput, KnowledgeInput, PlanInput, ScopeInput, SelectInput
 from openrse.proposal.steps import (
     BuildPlanStep, GenerateProposalsStep, ResolveScopeStep, RetrieveKnowledgeStep, SelectProposalStep,
-    validate_source_plan,
 )
 from openrse.tasks.base import InvalidProposalAction
 from openrse.workflow import step, write_json
@@ -71,6 +70,10 @@ class ProposalModule:
         ))
         selection = self.select_proposal.run(SelectInput(ctx, proposals, knowledge))
         proposal = next(candidate for candidate in proposals.proposals if candidate.proposal_id == selection.proposal_id)
+        request = PlanInput(ctx, proposal, scope, knowledge, selection)
+        implementation = self.services.config.probe_selection == "implementation"
+        probe_id = selection.probe_experiment_id if implementation else None
+        probe_version = selection.probe_code_version if implementation else None
         measured_plan = self.services.store.get(f"selected_formal_plan:{ctx.round_id}:{selection.proposal_id}")
         if measured_plan is not None:
             plan = ExperimentPlan.model_validate(measured_plan)
@@ -78,16 +81,11 @@ class ProposalModule:
                     or plan.parent_id != (ctx.champion.experiment_id if ctx.champion else None)
                     or plan.protocol_id != ctx.scenario.protocol_id):
                 raise ValueError("Selected formal experiment does not match its proposal, parent or protocol")
-            request = PlanInput(ctx, proposal, scope, knowledge, selection)
-            validate_source_plan(self.services, request, plan.details)
-            implementation = self.services.config.probe_selection == "implementation"
-            expected_probe_id = selection.probe_experiment_id if implementation else None
-            expected_probe_version = selection.probe_code_version if implementation else None
-            if (plan.probe_experiment_id != expected_probe_id
-                    or plan.probe_code_version != expected_probe_version):
+            self.build_plan.validate_result(request, plan.details)
+            if (plan.probe_experiment_id, plan.probe_code_version) != (probe_id, probe_version):
                 raise ValueError("Selected formal experiment probe binding differs from its selection")
-            if expected_probe_id:
-                raw_probe = self.services.store.get("execution_plan:" + expected_probe_id)
+            if probe_id:
+                raw_probe = self.services.store.get("execution_plan:" + probe_id)
                 if raw_probe is None:
                     raise ValueError("Selected implementation lacks its frozen probe plan")
                 probe = ExperimentPlan.model_validate(raw_probe)
@@ -100,7 +98,6 @@ class ProposalModule:
                                                       "selection": selection.model_dump(mode="json")})
             write_json(directory / "plan.json", plan)
             return plan
-        request = PlanInput(ctx, proposal, scope, knowledge, selection)
         details = self.build_plan.run(request)
         if proposal.action and ctx.scenario.source_mode != "source":
             normalize = getattr(self.services.adapter, "normalize_action", None)
@@ -120,8 +117,7 @@ class ProposalModule:
                               proposal=proposal, parent_id=ctx.champion.experiment_id if ctx.champion else None,
                               protocol_id=ctx.scenario.protocol_id, details=details,
                               constraints=list(scope.constraints),
-                              probe_experiment_id=selection.probe_experiment_id if self.services.config.probe_selection == "implementation" else None,
-                              probe_code_version=selection.probe_code_version if self.services.config.probe_selection == "implementation" else None)
+                              probe_experiment_id=probe_id, probe_code_version=probe_version)
         directory = ctx.run_dir / "rounds" / ctx.round_id
         write_json(directory / "proposal.json", {"candidates": proposals.model_dump(mode="json"),
                                                    "selection": selection.model_dump(mode="json")})
