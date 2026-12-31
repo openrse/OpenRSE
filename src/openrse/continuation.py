@@ -135,6 +135,7 @@ def prepare_continuation(parent, destination, budget_updates):
                 raise ValueError("Independent scoring disagrees with the parent champion")
             baseline = ExperimentResult(experiment_id="baseline", round_id="000", kind="baseline",
                 protocol_id=winner.protocol_id, status="success", checks_passed=True, metrics=winner.metrics,
+                disposition="measured",
                 artifacts=ArtifactBundle(workspace=dest / base / "workspace", files=files, hashes=winner.artifacts.hashes),
                 code_version=winner.code_version, evaluated_code_version=winner.code_version)
             capabilities, hashes = _copy_capabilities(old, parent, stage, dest)
