@@ -2,9 +2,11 @@
 
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import ast
+import copy
 import difflib
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -240,16 +242,328 @@ def _observer_logs(services, request, root):
     return logs
 
 
-def _run_check(services, request, directory, script, packet, program):
+def _tree_manifest(directory):
+    """Complete staged-tree listing with size and SHA-256 for every entry."""
+    directory = Path(directory)
+    entries = {}
+    if directory.is_symlink():
+        entries["."] = {"type": "symlink", "target": os.readlink(directory)}
+    elif directory.is_dir():
+        for root, dirs, names in os.walk(directory, followlinks=False):
+            dirs.sort()
+            names.sort()
+            root_path = Path(root)
+            for name in dirs + names:
+                path = root_path / name
+                relative = path.relative_to(directory).as_posix()
+                if path.is_symlink():
+                    entries[relative] = {"type": "symlink", "target": os.readlink(path)}
+                elif path.is_dir():
+                    entries[relative] = {"type": "dir"}
+                elif path.is_file():
+                    entries[relative] = {"type": "file", "size": path.stat().st_size,
+                                         "sha256": file_digest(path)}
+                else:
+                    entries[relative] = {"type": "other"}
+    elif directory.exists():
+        entries["."] = {"type": "other"}
+    digest = hashlib.sha256(json.dumps(entries, sort_keys=True).encode()).hexdigest()
+    return {"files": entries, "tree_sha256": digest}
+
+
+def _manifest_difference(expected, actual, limit=20):
+    expected_files, actual_files = expected.get("files", {}), actual.get("files", {})
+    return {
+        "added": sorted(set(actual_files) - set(expected_files))[:limit],
+        "removed": sorted(set(expected_files) - set(actual_files))[:limit],
+        "changed": sorted(name for name in set(expected_files) & set(actual_files)
+                          if expected_files[name] != actual_files[name])[:limit],
+    }
+
+
+def _stage_artifact_view(directory, source, adapter, manifest_path):
+    """Stage only allowlisted receipts/weights and persist its manifest."""
+    directory = Path(directory)
+    if directory.exists():
+        shutil.rmtree(directory)
+    directory.mkdir(parents=True)
+    directory = directory.resolve()
+    files = {}
+    for name, path in evidence_artifact_files(source).items():
+        target = directory / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if path.name == "validation.npz" and hasattr(adapter, "observation_predictions"):
+            adapter.observation_predictions(path, target)
+        else:
+            shutil.copyfile(path, target)
+        files[name] = target.resolve()
+    manifest = _tree_manifest(directory)
+    manifest_path = Path(manifest_path).resolve()
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    write_json(manifest_path, {"schema": 1, "directory": str(directory),
+        "files": manifest["files"], "tree_sha256": manifest["tree_sha256"]})
+    return {"role": directory.name, "directory": directory, "files": files,
+            "manifest": manifest, "manifest_path": manifest_path,
+            "manifest_sha256": file_digest(manifest_path)}
+
+
+def _verify_staged_view(view, phase):
+    """Reject any staged addition, deletion or content change, not only raw-tree edits."""
+    directory = Path(view["directory"])
+    manifest_path = view.get("manifest_path")
+    if manifest_path is not None:
+        manifest_path = Path(manifest_path)
+        if (not manifest_path.is_file()
+                or file_digest(manifest_path) != view.get("manifest_sha256")):
+            raise FrameworkFailure({"message": f"Staged artifact manifest changed during {phase}",
+                                    "phase": phase, "role": view.get("role")})
+        try:
+            saved = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise FrameworkFailure({"message": f"Staged artifact manifest unreadable during {phase}",
+                                    "phase": phase, "role": view.get("role")}) from exc
+        if (saved.get("directory") != str(directory)
+                or saved.get("tree_sha256") != view["manifest"]["tree_sha256"]
+                or saved.get("files") != view["manifest"]["files"]):
+            raise FrameworkFailure({"message": f"Staged artifact manifest differs during {phase}",
+                                    "phase": phase, "role": view.get("role")})
+    actual = _tree_manifest(directory)
+    if actual != view["manifest"]:
+        raise FrameworkFailure({"message": f"Staged artifact view changed during {phase}",
+            "phase": phase, "role": view.get("role"),
+            "expected_tree_sha256": view["manifest"]["tree_sha256"],
+            "actual_tree_sha256": actual["tree_sha256"],
+            "differences": _manifest_difference(view["manifest"], actual)})
+
+
+def _verify_views(views, phase):
+    for view in views.values():
+        _verify_staged_view(view, phase)
+
+
+def _views_from_packet(packet):
+    """Best-effort view snapshot for direct callers that do not pass staged views."""
+    views = {}
+    for role in ("candidate", "parent"):
+        raw = packet.get(role + "_artifacts")
+        if not isinstance(raw, str) or not Path(raw).is_dir():
+            continue
+        directory = Path(raw).resolve()
+        files = {}
+        for name, path in (packet.get(role + "_artifact_files") or {}).items():
+            try:
+                resolved = Path(path).resolve()
+            except (OSError, TypeError, ValueError):
+                continue
+            if resolved.is_file() and resolved.is_relative_to(directory):
+                files[name] = resolved
+        views[role] = {"role": role, "directory": directory, "files": files,
+                       "manifest": _tree_manifest(directory),
+                       "manifest_path": None, "manifest_sha256": None}
+    return views
+
+
+def _rewrite_path(value, mapping):
+    if not isinstance(value, str) or not mapping:
+        return value
+    normalized = value.replace("\\", "/")
+    for old, new in sorted(mapping.items(), key=lambda item: len(item[0]), reverse=True):
+        old_normalized = old.replace("\\", "/").rstrip("/")
+        if normalized == old_normalized or normalized.startswith(old_normalized + "/"):
+            return new.rstrip("/") + normalized[len(old_normalized):]
+    return value
+
+
+def _rewrite_payload(value, mapping):
+    if isinstance(value, dict):
+        return {_rewrite_path(key, mapping): _rewrite_payload(item, mapping)
+                for key, item in value.items()}
+    if isinstance(value, list):
+        return [_rewrite_payload(item, mapping) for item in value]
+    return _rewrite_path(value, mapping)
+
+
+def _bind_visible_path(value, role, projection):
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        resolved = Path(value).resolve()
+    except (OSError, TypeError, ValueError):
+        return None
+    views = projection["views"]
+    raw_artifacts = projection["raw_artifacts"]
+    raw_sources = projection["raw_sources"]
+    source_targets = projection["source_targets"]
+    roles = [role] if role in views or role in raw_artifacts or role in raw_sources else list(views)
+    for name in roles:
+        raw = raw_artifacts.get(name)
+        if raw is not None:
+            try:
+                raw_resolved = Path(raw).resolve()
+            except (OSError, TypeError, ValueError):
+                raw_resolved = None
+            if raw_resolved and (resolved == raw_resolved or resolved.is_relative_to(raw_resolved)):
+                relative = resolved.relative_to(raw_resolved).as_posix() if resolved != raw_resolved else ""
+                view = views.get(name)
+                if view is None:
+                    return None
+                if relative in view["files"]:
+                    return str(view["files"][relative])
+                if relative in ("", "."):
+                    return str(view["directory"])
+                return None
+    for name in roles:
+        raw = raw_sources.get(name)
+        if raw is not None:
+            try:
+                raw_resolved = Path(raw).resolve()
+            except (OSError, TypeError, ValueError):
+                raw_resolved = None
+            if raw_resolved and (resolved == raw_resolved or resolved.is_relative_to(raw_resolved)):
+                relative = resolved.relative_to(raw_resolved).as_posix() if resolved != raw_resolved else ""
+                base = str(source_targets.get(name, ""))
+                if not base:
+                    return None
+                return base if relative in ("", ".") else base.rstrip("/") + "/" + relative
+    return None
+
+
+def _project_observed(record, role, projection):
+    if not isinstance(record, dict):
+        return copy.deepcopy(record)
+    record = copy.deepcopy(record)
+    digest_index = projection["digest_index"]
+    provenance = record.get("provenance")
+    retained = set()
+    projected = {}
+    if isinstance(provenance, dict):
+        for key, entry in provenance.items():
+            if not isinstance(entry, dict):
+                continue
+            original = entry.get("path")
+            if original is None:
+                continue
+            mapped = _bind_visible_path(original, role, projection)
+            if mapped is None:
+                continue
+            updated = dict(entry)
+            updated["path"] = mapped
+            digest = digest_index.get(mapped)
+            if digest is not None:
+                updated["sha256"] = digest
+            projected[key] = updated
+            retained.add(key)
+    record["provenance"] = projected
+    runtime_config = record.get("runtime_config")
+    if isinstance(runtime_config, dict) and isinstance(provenance, dict):
+        for key in list(runtime_config):
+            if key in provenance and key not in retained:
+                runtime_config.pop(key, None)
+    if isinstance(provenance, dict) and "checkpoint" in provenance and "checkpoint" not in retained:
+        record.pop("checkpoint_metadata", None)
+    return record
+
+
+def _project_execution(execution, projection):
+    result = copy.deepcopy(execution)
+    if not isinstance(result, dict):
+        return result
+    observed = result.get("observed_execution")
+    if isinstance(observed, dict):
+        if isinstance(observed.get("parent"), dict):
+            observed["parent"] = _project_observed(observed["parent"], "parent", projection)
+        if isinstance(observed.get("candidate"), dict):
+            observed["candidate"] = _project_observed(observed["candidate"], "candidate", projection)
+        probes = observed.get("probes")
+        if isinstance(probes, dict):
+            for experiment_id, record in list(probes.items()):
+                probes[experiment_id] = _project_observed(record, None, projection)
+    declared = result.get("declared_cli_defaults")
+    if isinstance(declared, dict) and isinstance(declared.get("provenance"), dict):
+        entry = declared["provenance"]
+        mapped = _bind_visible_path(entry.get("path"), "parent", projection)
+        if mapped is None:
+            declared["provenance"] = None
+        else:
+            updated = dict(entry)
+            updated["path"] = mapped
+            digest = projection["digest_index"].get(mapped)
+            if digest is not None:
+                updated["sha256"] = digest
+            declared["provenance"] = updated
+    mapping = {}
+    for name, raw in projection["raw_artifacts"].items():
+        view = projection["views"].get(name)
+        if raw is None or view is None:
+            continue
+        try:
+            raw_resolved = Path(raw).resolve()
+        except (OSError, TypeError, ValueError):
+            continue
+        mapping[str(raw_resolved)] = str(view["directory"])
+        if str(raw) != str(raw_resolved):
+            mapping[str(raw)] = str(view["directory"])
+    for name, raw in projection["raw_sources"].items():
+        target = projection["source_targets"].get(name)
+        if raw is None or not target:
+            continue
+        try:
+            raw_resolved = Path(raw).resolve()
+        except (OSError, TypeError, ValueError):
+            continue
+        mapping[str(raw_resolved)] = str(target)
+        if str(raw) != str(raw_resolved):
+            mapping[str(raw)] = str(target)
+    return _rewrite_payload(result, mapping)
+
+
+def _project_research_context(context, projection):
+    result = copy.deepcopy(context)
+    if isinstance(result, dict) and isinstance(result.get("research_execution"), dict):
+        result["research_execution"] = _project_execution(result["research_execution"], projection)
+    return result
+
+
+def _bind_packet_hashes(packet):
+    """Keep artifact_sha256 keys bound to the currently declared visible artifact dirs."""
+    roots = []
+    for key in ("candidate_artifacts", "parent_artifacts"):
+        value = packet.get(key)
+        if isinstance(value, str):
+            try:
+                roots.append(Path(value).resolve())
+            except (OSError, TypeError, ValueError):
+                continue
+    hashes = packet.get("artifact_sha256")
+    if not roots or not isinstance(hashes, dict):
+        return
+    bound = {}
+    for key, digest in hashes.items():
+        try:
+            resolved = Path(key).resolve()
+        except (OSError, TypeError, ValueError):
+            continue
+        if any(resolved == root or resolved.is_relative_to(root) for root in roots):
+            bound[str(resolved)] = digest
+    packet["artifact_sha256"] = bound
+
+
+def _run_check(services, request, directory, script, packet, program, *, views=None):
     try:
         compile(script.read_text(encoding="utf-8"), str(script), "exec")
         for shared in Path(packet["shared_directory"]).glob("*.py"):
             compile(shared.read_text(encoding="utf-8"), str(shared), "exec")
     except SyntaxError as exc:
         raise ValueError(f"Checker compilation failed: {exc}") from exc
+    active_views = views if views is not None else _views_from_packet(packet)
+    if active_views:
+        _verify_views(active_views, "before_controls")
     records = []
     for label in (["candidate", "parent_control"] if program.contrastive else ["candidate"]):
+        if active_views:
+            _verify_views(active_views, f"before_{label}_control")
         current = comparison_packet(packet, label)
+        _bind_packet_hashes(current)
         input_path = directory / (label + ".input.json")
         write_json(input_path, current)
         ledger = getattr(services.jobs, "ledger", None)
@@ -271,8 +585,10 @@ def _run_check(services, request, directory, script, packet, program):
                         guest = f"/command_logs/{role}/{stage}.log"
                         mounts.append(Mount(Path(entry["path"]), guest))
                         entry["path"] = guest
+            local_roots = {}
             for key in ("candidate_source", "parent_source", "candidate_artifacts", "parent_artifacts"):
                 host = Path(current[key])
+                local_roots[key] = host
                 if host.is_dir():
                     mounts.append(Mount(host, "/" + key))
                 if key.endswith("_artifacts"):
@@ -280,17 +596,54 @@ def _run_check(services, request, directory, script, packet, program):
                     current[field] = {name: "/" + key + "/" + Path(path).relative_to(host).as_posix()
                                       for name, path in current[field].items()}
                 current[key] = "/" + key
+            # Bind every visible path in controls to the same guest projections, including
+            # execution provenance and artifact_sha256 keys (not only the four top keys).
+            hashes = current.get("artifact_sha256")
+            if isinstance(hashes, dict):
+                rewritten_hashes = {}
+                for path_key, digest in hashes.items():
+                    try:
+                        resolved_path = Path(path_key).resolve()
+                    except (OSError, TypeError, ValueError):
+                        continue
+                    for key in ("candidate_artifacts", "parent_artifacts"):
+                        host = local_roots[key]
+                        try:
+                            resolved_host = host.resolve()
+                        except (OSError, TypeError, ValueError):
+                            continue
+                        if resolved_path == resolved_host or resolved_path.is_relative_to(resolved_host):
+                            relative = (resolved_path.relative_to(resolved_host).as_posix()
+                                        if resolved_path != resolved_host else "")
+                            guest = "/" + key + ("/" + relative if relative else "")
+                            rewritten_hashes[guest] = digest
+                current["artifact_sha256"] = rewritten_hashes
+            mapping = {}
+            for key in ("candidate_artifacts", "parent_artifacts",
+                        "candidate_source", "parent_source"):
+                host = local_roots[key]
+                try:
+                    resolved_host = host.resolve()
+                except (OSError, TypeError, ValueError):
+                    continue
+                mapping.setdefault(str(resolved_host), "/" + key)
+                mapping.setdefault(str(host), "/" + key)
+            current = _rewrite_payload(current, mapping)
             write_json(input_path, current)
             response = run_isolated(["python", "-B", "/check.py", "/check-input.json"], mounts,
                                     cwd="/tmp", gpu=False, timeout=timeout, capture_output=True, check=False)
         else:
             response = run_local_observer(request.ctx.scenario.python, [script.resolve(), input_path.resolve()],
                                           directory, timeout, gpu=False)
+        if active_views:
+            _verify_views(active_views, f"after_{label}_control")
         (directory / (label + ".log")).write_text(response.stdout + "\n" + response.stderr, encoding="utf-8")
         if response.returncode or len(response.stdout) > 65536:
             raise ValueError(f"Observation process failed ({response.returncode}): {response.stderr[-4000:]}")
         measured = Observation.model_validate_json(response.stdout).model_dump()
         records.append({"control": label, **measured, "input_sha256": file_digest(input_path)})
+    if active_views:
+        _verify_views(active_views, "after_controls")
     return records
 
 
@@ -336,14 +689,33 @@ def _verify_research(services, request, kind):
         import os
         parent_artifacts = Path(os.path.commonpath([str(p.parent) for p in ctx.champion.artifacts.files.values()]))
     before = {"candidate": source_digest(candidate), "parent": source_digest(parent)}
+    artifact_views = root / "artifact_views"
+    manifests_dir = artifact_views / "manifests"
+    candidate_view = _stage_artifact_view(artifact_views / "candidate", artifacts,
+                                          services.adapter, manifests_dir / "candidate.json")
+    candidate_view["role"] = "candidate"
+    parent_view = _stage_artifact_view(artifact_views / "parent", parent_artifacts,
+                                       services.adapter, manifests_dir / "parent.json")
+    parent_view["role"] = "parent"
+    views = {"candidate": candidate_view, "parent": parent_view}
+    candidate_files, parent_files = candidate_view["files"], parent_view["files"]
+    _verify_views(views, "after_staging")
     def artifact_hashes():
         return {str(p): file_digest(p) for base in (artifacts, parent_artifacts)
                 if base.is_dir() for p in base.rglob("*") if p.is_file()}
     frozen_artifacts = artifact_hashes()
+    visible_artifacts = {str(view["files"][name]): view["manifest"]["files"][name]["sha256"]
+                         for view in views.values() for name in view["files"]}
+    raw_artifacts = {"candidate": artifacts, "parent": parent_artifacts}
+    raw_sources = {"candidate": candidate, "parent": parent}
+    source_targets = {"candidate": str(candidate.resolve()), "parent": str(parent.resolve())}
+    projection = {"views": views, "raw_artifacts": raw_artifacts, "raw_sources": raw_sources,
+                  "source_targets": source_targets, "digest_index": visible_artifacts}
     differences = source_diff(parent, candidate)
     from openrse.runtime.research_context import execution_evidence
     execution = execution_evidence(services, ctx, plan, candidate_artifacts=artifacts,
                                   selected_probe_id=plan.probe_experiment_id)
+    execution = _project_execution(execution, projection)
     if not differences and not execution["changed"]:
         raise CandidateFailure({"message": "Research verification requires an actual candidate source change"})
     if len({o.name for o in observations}) != len(observations):
@@ -395,22 +767,27 @@ def _verify_research(services, request, kind):
                                   "static code facts. Declare deliberate expected failures as negative_control records.",
                   },
                   "candidate_source": str(candidate.resolve()), "parent_source": str(parent.resolve()),
-                  "candidate_artifacts": str(artifacts.resolve()), "parent_artifacts": str(parent_artifacts.resolve()),
-                  "candidate_artifact_files": {name: str(path.resolve()) for name, path in evidence_artifact_files(artifacts).items()},
-                  "parent_artifact_files": {name: str(path.resolve()) for name, path in evidence_artifact_files(parent_artifacts).items()},
-                  "source_sha256": before, "artifact_sha256": frozen_artifacts,
+                  "candidate_artifacts": str(candidate_view["directory"]),
+                  "parent_artifacts": str(parent_view["directory"]),
+                  "candidate_artifact_files": {name: str(path) for name, path in candidate_files.items()},
+                  "parent_artifact_files": {name: str(path) for name, path in parent_files.items()},
+                  "source_sha256": before, "artifact_sha256": visible_artifacts,
                    **execution,
                   "check_helper": str(Path(__file__).with_name("check_runner.py").resolve()),
                   "shared_directory": str((root / "shared").resolve())}
         packets[observation.name] = comparison_packet(packet)
     missing = [o for o in observations if not (root / o.name / "program.json").exists()]
+    _verify_views(views, "before_generation")
     cache_path, cache_identity = _program_cache(ctx, plan, kind, observations)
     if len(missing) == len(observations) and _reuse_programs(cache_path, cache_identity, root, packets,
                                                           observations, ctx.scenario.python, ctx.run_dir):
+        _verify_views(views, "after_program_reuse")
         missing = []
     if missing:
-        payload = {"research_context": research_context(services, ctx, plan, candidate_artifacts=artifacts,
-                                                       selected_probe_id=plan.probe_experiment_id),
+        projected_context = _project_research_context(
+            research_context(services, ctx, plan, candidate_artifacts=artifacts,
+                             selected_probe_id=plan.probe_experiment_id), projection)
+        payload = {"research_context": projected_context,
             "observation_output_schema": Observation.model_json_schema(),
             "prior_checks": check_fixture_context(services, request),
             "input": packets[missing[0].name], "inputs": {o.name: packets[o.name] for o in missing},
@@ -458,10 +835,16 @@ def _verify_research(services, request, kind):
                 "A synthetic shim cannot establish actual training-budget consumption. "
                 "Reuse supplied source-bound self-check fixtures when useful, but independently test their assertions; "
                 "an earlier agent's passed claim is not evidence. Do not search other runs or root directories.")}
+        _verify_views(views, "before_generation_call")
         try:
-            suite = _program(services, "resolve_" + kind + "_check", payload, CheckSuite)
+            try:
+                suite = _program(services, "resolve_" + kind + "_check", payload, CheckSuite)
+            finally:
+                _verify_views(views, "after_generation_call")
         except CheckInterrupted as exc:
             write_json(root / "generation-interrupted.json", exc.diagnostic)
+            raise
+        except FrameworkFailure:
             raise
         except (ResearchCheckFailure, ValueError) as exc:
             return feedback + [_unresolved(root, o, kind, str(exc)) for o in observations]
@@ -503,12 +886,15 @@ def _verify_research(services, request, kind):
         cached_path = directory / "receipt.json"
         dependencies = _dependencies(root, program, ctx.scenario.python)
         if cached_path.is_file():
+            _verify_views(views, f"before_cached_{observation.name}")
             cached = json.loads(cached_path.read_text(encoding="utf-8"))
             cached_script = directory / f"checker-{repair_number}" / "check.py"
             if (cached.get("inputs_sha256") == inputs and cached.get("dependencies") == dependencies
                     and cached.get("criterion") == observation.criterion
+                    and cached.get("artifact_sha256") == visible_artifacts
                     and saved.get("receipt_sha256") == file_digest(cached_path)
                     and cached_script.is_file() and file_digest(cached_script) == cached.get("script_sha256")):
+                _verify_views(views, f"after_cached_{observation.name}")
                 feedback.append(ResearchFeedback(kind=kind, summary=cached["records"][0]["summary"],
                     values=cached, evidence=[str(cached_path)]))
                 continue
@@ -519,11 +905,15 @@ def _verify_research(services, request, kind):
             script.write_text(program.python_source, encoding="utf-8")
             dependency_identity = _dependencies(root, program, ctx.scenario.python)
             try:
-                records = _run_check(services, request, attempt_dir, script, packet, program)
+                _verify_views(views, f"before_controls_{observation.name}")
+                records = _run_check(services, request, attempt_dir, script, packet, program, views=views)
+                _verify_views(views, f"after_controls_{observation.name}")
                 write_json(attempt_dir / "records.json", records)
                 errors = [record["summary"] for record in records if record.get("status") == "error"]
                 if errors:
                     raise ResearchCheckFailure("Checker reported an execution error: " + "; ".join(errors)[:4000])
+            except FrameworkFailure:
+                raise
             except (ValueError, subprocess.TimeoutExpired) as exc:
                 diagnostic = safe_diagnostic(services, {"message": "Checker execution failed", "reason": str(exc)[:5000]})
                 write_json(attempt_dir / "failure.json", diagnostic)
@@ -535,6 +925,7 @@ def _verify_research(services, request, kind):
             else:
                 break
             finally:
+                _verify_views(views, f"finalize_attempt_{observation.name}")
                 if dependency_identity != _dependencies(root, program, ctx.scenario.python):
                     raise FrameworkFailure({"message": "Research observation changed its check dependencies"})
                 if before != {"candidate": source_digest(candidate), "parent": source_digest(parent)}:
@@ -545,8 +936,10 @@ def _verify_research(services, request, kind):
                     raise FrameworkFailure({"message": "Research observation changed its bound command log snapshot"})
             # Repair the observer against the same immutable candidate and criterion.
             # A valid passed=false result never enters this branch.
+            _verify_views(views, f"before_repair_{observation.name}")
             try:
-                repaired = _program(services, "repair_" + kind + "_check", {
+                try:
+                    repaired = _program(services, "repair_" + kind + "_check", {
                     "input": packet, "program": program.model_dump(mode="json"), "failure": diagnostic,
                     "observation_output_schema": Observation.model_json_schema(),
                     "instructions": "Repair only the checker execution error. Keep the original frozen question, criterion, "
@@ -555,6 +948,10 @@ def _verify_research(services, request, kind):
                         "Use the supplied check_helper --check entry point with the current payload input and shared_directory "
                         "to reproduce the formal CPU observer environment. Read paths, hashes and execution settings from "
                         "the input instead of binding this attempt's absolute paths or hashes."})
+                finally:
+                    _verify_views(views, f"after_repair_{observation.name}")
+            except FrameworkFailure:
+                raise
             except (ResearchCheckFailure, ValueError) as exc:
                 feedback.append(_unresolved(root, observation, kind, str(exc)))
                 records = None
@@ -577,10 +974,11 @@ def _verify_research(services, request, kind):
             continue
         unresolved_status = next((r["status"] for r in records if r.get("status") in {"error", "unavailable"}), None)
         passed = None if unresolved_status else records[0]["passed"] and (not program.contrastive or not records[1]["passed"])
+        _verify_views(views, f"before_receipt_{observation.name}")
         receipt = {"name": observation.name, "kind": kind, "criterion": observation.criterion,
                    "passed": passed, "status": unresolved_status or ("passed" if passed else "failed"),
                    "script_sha256": file_digest(script), "source": before,
-                   "inputs_sha256": inputs, "artifact_sha256": frozen_artifacts, "checker_repairs": repair_number,
+                   "inputs_sha256": inputs, "artifact_sha256": visible_artifacts, "checker_repairs": repair_number,
                    "rationale": program.rationale, "records": records,
                    "program_reused_from": saved.get("reused_from"),
                    "evidence_level": "agent_designed_executable_observation",
@@ -588,6 +986,7 @@ def _verify_research(services, request, kind):
         write_json(directory / "receipt.json", receipt)
         write_json(program_file, {"inputs_sha256": inputs, "repair_number": repair_number,
             "program": program.model_dump(mode="json"), "receipt_sha256": file_digest(directory / "receipt.json")})
+        _verify_views(views, f"after_receipt_{observation.name}")
         feedback.append(ResearchFeedback(kind=kind, summary=records[0]["summary"], values=receipt,
                                         evidence=[str(directory / "receipt.json"), str(script)]))
     # A repair may change a shared fixture used by an earlier successful item.
@@ -595,8 +994,11 @@ def _verify_research(services, request, kind):
     if any(item.values.get("dependencies") != _dependencies(root,
             CheckProgram.model_validate(json.loads((root / item.values["name"] / "program.json").read_text(encoding="utf-8"))["program"]),
              ctx.scenario.python) for item in feedback if "dependencies" in item.values):
+        _verify_views(views, "before_shared_reexecution")
         return _verify_research(services, request, kind)
+    _verify_views(views, "before_acceptance")
     _cache_programs(cache_path, cache_identity, root, observations, ctx.scenario.python, feedback, ctx.run_dir)
+    _verify_views(views, "after_acceptance")
     return feedback
 
 
