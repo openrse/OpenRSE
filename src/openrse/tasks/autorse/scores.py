@@ -5,9 +5,15 @@ from contextlib import contextmanager
 import numpy as np
 
 
-def auc(labels, scores):
+def validate_score_values(scores):
+    if scores.dtype.kind not in "iuf":
+        raise ValueError("Prediction scores must be integers or real floating-point values")
     if not np.isfinite(scores).all():
         raise ValueError("Nonfinite predictions")
+
+
+def auc(labels, scores):
+    validate_score_values(scores)
     if (
         scores.ndim != 1
         or scores.shape != labels.shape
