@@ -22,7 +22,7 @@ from openrse.store import RunStore
 from openrse.tasks import get_adapter
 from openrse.tasks import AUTORSE_ADAPTERS
 from openrse.tasks.base import InvalidProposalAction
-from openrse.runtime.jobs import LocalJobRunner
+from openrse.runtime.jobs import LocalJobRunner, _read_receipt
 from openrse.runtime.workspace import copy_workspace, file_digest, source_digest
 from openrse.workflow import write_json
 
@@ -262,17 +262,133 @@ class ResearchOrchestrator:
                     winner = ExperimentResult.model_validate(store.get("champion"))
                     holdout = self.run_dir / "holdout"
                     holdout.mkdir(exist_ok=True)
-                    shutil.copy2(winner.artifacts.files["checkpoint"],holdout / "checkpoint.npz")
-                    receipt = services.jobs.run(adapter.holdout_command(winner.artifacts.workspace,holdout),
-                                                holdout / "job", supervised=True)
-                    if receipt.returncode or receipt.timed_out:
-                        raise RuntimeError("Final held-out evaluation failed")
-                    store.set("holdout", json.loads((holdout / "test.json").read_text()) | {"candidate":winner.experiment_id})
+                    score = self._run_holdout(services.jobs, adapter, winner, holdout)
+                    store.set("holdout", score | {"candidate":winner.experiment_id})
                 store.set("export_reason", reason)
                 return self._publish(store, reason)
             except BaseException as exc:
                 self._record_controller_error(store, exc)
                 raise
+
+    _HOLDOUT_SCORE_FAILURE = "score.failed.json"
+
+    def _run_holdout(self, jobs, adapter, winner, holdout: Path) -> dict:
+        """Run one holdout attempt whose receipt, checkpoint and score share a directory."""
+        workspace = winner.artifacts.workspace
+        attempt = self._holdout_job_directory(holdout)
+        receipt_path = attempt / "receipt.json"
+        checkpoint = attempt / "checkpoint.npz"
+        command = None
+        if not receipt_path.exists():
+            # Adapters may inspect the checkpoint while building the command.
+            attempt.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(winner.artifacts.files["checkpoint"], checkpoint)
+            root_checkpoint = holdout / "checkpoint.npz"
+            if not root_checkpoint.exists():
+                shutil.copy2(winner.artifacts.files["checkpoint"], root_checkpoint)
+        elif attempt.name == "job" and not checkpoint.exists():
+            # Legacy jobs kept only the receipt and log in job/. Never claim
+            # the shared score for a numbered retry or a per-attempt checkpoint.
+            try:
+                existing = _read_receipt(receipt_path)
+            except (OSError, ValueError):
+                existing = None
+            if isinstance(existing, dict):
+                candidate = adapter.holdout_command(workspace, holdout)
+                if self._receipt_matches_command(existing, candidate):
+                    command = candidate
+        legacy = command is not None
+        if not legacy:
+            command = adapter.holdout_command(workspace, attempt)
+        # Existing attempts are validated, replayed or joined by the runner
+        # itself; nothing in the attempt or holdout directory is rewritten
+        # before the runner confirms the existing job is usable.
+        receipt = jobs.run(command, attempt, supervised=True)
+        if receipt.returncode or receipt.timed_out:
+            raise RuntimeError("Final held-out evaluation failed")
+        if legacy:
+            score_path = holdout / "test.json"
+            if not score_path.is_file() and (attempt / "test.json").is_file():
+                score_path = attempt / "test.json"
+        else:
+            score_path = attempt / "test.json"
+        score = self._read_holdout_score(score_path)
+        if score is None:
+            self._mark_holdout_score_failure(attempt, score_path)
+            if not score_path.is_file():
+                raise RuntimeError("Final held-out evaluation failed: missing test.json")
+            raise RuntimeError("Final held-out evaluation failed: invalid test.json")
+        return score
+
+    @staticmethod
+    def _read_holdout_score(score_path: Path) -> dict | None:
+        if not score_path.is_file():
+            return None
+        try:
+            score = json.loads(score_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(score, dict) or not score:
+            return None
+        numeric = 0
+        for value in score.values():
+            if isinstance(value, bool):
+                return None
+            if isinstance(value, (int, float)):
+                if not math.isfinite(value):
+                    return None
+                numeric += 1
+        return score if numeric else None
+
+    @classmethod
+    def _mark_holdout_score_failure(cls, attempt: Path, score_path: Path) -> None:
+        (attempt / cls._HOLDOUT_SCORE_FAILURE).write_text(
+            json.dumps({"reason": "invalid_score", "score_path": str(score_path)}),
+            encoding="utf-8",
+        )
+
+    @staticmethod
+    def _receipt_matches_command(receipt: dict, command) -> bool:
+        return (receipt.get("argv") == command.argv
+                and receipt.get("cwd") == str(command.cwd.resolve()))
+
+    @staticmethod
+    def _holdout_job_directory(holdout: Path) -> Path:
+        """Pick the job directory for the next holdout attempt.
+
+        The first attempt keeps ``holdout/job``. A terminal failed/timed-out
+        receipt, or a successful process whose score was invalid, is retained
+        for audit and the next attempt uses ``job-1``, ``job-2``, ...; absent,
+        running or reusable successful receipts reuse their directory so resume
+        rejoins or replays the existing attempt.
+        """
+        attempts = []
+        if (holdout / "job").is_dir():
+            attempts.append((0, holdout / "job"))
+        for child in holdout.iterdir():
+            suffix = child.name[4:]
+            if child.is_dir() and child.name.startswith("job-") and suffix.isdigit():
+                attempts.append((int(suffix), child))
+        if not attempts:
+            return holdout / "job"
+        index, latest = max(attempts)
+        receipt_path = latest / "receipt.json"
+        if (latest / ResearchOrchestrator._HOLDOUT_SCORE_FAILURE).exists():
+            failed = True
+        elif not receipt_path.is_file():
+            return latest
+        else:
+            try:
+                receipt = _read_receipt(receipt_path)
+            except (OSError, ValueError):
+                return latest
+            failed = isinstance(receipt, dict) and receipt.get("status") in {"failed", "timed_out"}
+        if not failed:
+            return latest
+        index += 1
+        while (holdout / f"job-{index}").exists():
+            index += 1
+        return holdout / f"job-{index}"
 
     @staticmethod
     def _record_controller_error(store, exc):
