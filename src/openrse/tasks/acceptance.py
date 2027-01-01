@@ -113,14 +113,19 @@ def _collect(run_dir, phase, instances):
             if item.get("status") == "returned":
                 phase["provider_responses"] += 1
         persisted_summary = store.get("summary")
-        if persisted_summary:
+        status = store.get("status")
+        if (status == "postprocess_ready" and persisted_summary
+                and persisted_summary.get("stop_reason") == "max_rounds"):
+            # The partial summary belongs to the old export. Let the controller refresh it.
+            phase["status"] = "pending"
+        elif persisted_summary:
             phase["summary"] = persisted_summary
             budget = store.get("config", {}).get("budget", {})
             rounds = budget.get("max_rounds", phase.get("expected_rounds"))
             phase["status"] = "completed" if _completed(persisted_summary, rounds) else "incomplete"
             phase.pop("error_type", None)
-        elif store.get("status") in {"failed", "interrupted"}:
-            phase["status"] = store.get("status")
+        elif status in {"failed", "interrupted"}:
+            phase["status"] = status
         for method in store.get("methods", []):
             for leaf in _leaves(method, "method_id"):
                 if leaf in instances:
