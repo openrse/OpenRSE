@@ -277,31 +277,29 @@ class ResearchOrchestrator:
         workspace = winner.artifacts.workspace
         attempt = self._holdout_job_directory(holdout)
         receipt_path = attempt / "receipt.json"
-        existing = None
-        if receipt_path.is_file():
-            try:
-                parsed = _read_receipt(receipt_path)
-            except (OSError, ValueError):
-                parsed = None
-            if isinstance(parsed, dict):
-                existing = parsed
-        candidate = adapter.holdout_command(workspace, attempt)
-        command = candidate
-        legacy = False
-        if (existing is not None and attempt.name == "job"
-                and not self._receipt_matches_command(existing, candidate)):
-            legacy_command = adapter.holdout_command(workspace, holdout)
-            # Before per-attempt directories, only ``holdout/job`` existed and
-            # shared ``holdout/test.json``. Later job-N dirs are not trusted to
-            # claim that shared file because a failed earlier attempt may own it.
-            if self._receipt_matches_command(existing, legacy_command):
-                legacy, command = True, legacy_command
+        checkpoint = attempt / "checkpoint.npz"
+        command = None
         if not receipt_path.exists():
+            # Adapters may inspect the checkpoint while building the command.
             attempt.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(winner.artifacts.files["checkpoint"], attempt / "checkpoint.npz")
+            shutil.copy2(winner.artifacts.files["checkpoint"], checkpoint)
             root_checkpoint = holdout / "checkpoint.npz"
             if not root_checkpoint.exists():
                 shutil.copy2(winner.artifacts.files["checkpoint"], root_checkpoint)
+        elif attempt.name == "job" and not checkpoint.exists():
+            # Legacy jobs kept only the receipt and log in job/. Never claim
+            # the shared score for a numbered retry or a per-attempt checkpoint.
+            try:
+                existing = _read_receipt(receipt_path)
+            except (OSError, ValueError):
+                existing = None
+            if isinstance(existing, dict):
+                candidate = adapter.holdout_command(workspace, holdout)
+                if self._receipt_matches_command(existing, candidate):
+                    command = candidate
+        legacy = command is not None
+        if not legacy:
+            command = adapter.holdout_command(workspace, attempt)
         # Existing attempts are validated, replayed or joined by the runner
         # itself; nothing in the attempt or holdout directory is rewritten
         # before the runner confirms the existing job is usable.
